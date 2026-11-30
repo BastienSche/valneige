@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { THEME, SLOPES, DIFF } from './config.js';
 import { Builder } from './world/builder.js';
 import { MAT, makeSign } from './world/materials.js';
-import { heightAt } from './world/terrain.js';
+import { heightAt, zMin } from './world/terrain.js';
 import { talent } from './meta.js';
 import { clamp, lerp, angleLerp, mulberry32, rand, fmtMoney, smoothstep } from './util.js';
 import { sfx, setMusicMode, setWind } from './audio.js';
@@ -17,7 +17,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 /** Vitesse visée selon la pente. */
 export const targetSpeed = (grade) => 6.9 + 12.4 * clamp(grade, 0, 0.8);
 
-/** Mode « je skie » : descente arcade à la 3ᵉ personne sur n'importe quelle piste. */
+/** Mode « je skie » : descente libre à la 3ᵉ personne. On part d'une piste, mais on va où l'on veut. */
 export class SkiRun {
   constructor(game, rig, camera, hud) {
     Object.assign(this, { g: game, rig, cam: camera, hud });
@@ -39,10 +39,16 @@ export class SkiRun {
 
   /** temps de référence et médailles */
   times(slope) {
-    let t = 0;
-    const P = slope.path;
-    for (let i = 1; i < P.n; i++) t += (P.cum[i] - P.cum[i - 1]) / targetSpeed(P.gradeAt(P.cum[i - 1]));
-    return { gold: t * 1.05 + 0.5, silver: t * 1.28 + 1, bronze: t * 1.7 + 2 };
+    // même physique que la descente, sans turbo ni porte : l'or se gagne avec les deux
+    const P = slope.path, dt = 0.05;
+    let t = 0, d = 5, v = 4;
+    while (d < P.length - 2.4 && t < 400) {
+      const vt = targetSpeed(P.gradeAt(d));
+      v += (vt - v) * dt * (vt > v ? 1.3 : 0.75);
+      d += v * dt;
+      t += dt;
+    }
+    return { gold: t * 0.93, silver: t * 1.06 + 0.4, bronze: t * 1.4 + 2 };
   }
 
   // ────────── départ ──────────
@@ -81,11 +87,24 @@ export class SkiRun {
     this.points = 0;
     this.gatesOk = 0;
     this.inv = 0;
+    this.wob = 0;
+    this.wild = 0;
+    this.wildC = 0;
+    this.shave = 0;
+    this.falls = 0;
+    this.vG = 0;
+    this.slowT = 0;
+    this.idle = 2;
+    this.missed = 0;
+    this.pIdx = 0;
+    this.free = false;
     this.keys.l = this.keys.r = 0;
     this.touch.clear();
     const look = { jacket: new THREE.Color('#ff3d3d'), pants: new THREE.Color('#1b2340'), hat: new THREE.Color('#ffd23a'), skin: new THREE.Color('#f3cfb3'), skis: new THREE.Color('#ffd23a') };
     this.p = { slot: this.g.world.people.alloc(look), pos: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, pose: 'stand', phase: 0, size: 1.22, hasGear: true, onSnow: true, flip: 0 };
     if (this.p.slot < 0) { this._cleanup(); this.hud.toast('La station est trop pleine pour skier', '⛷️', 'bad'); return; }
+    this._spot();
+    this._obstacles();
     this._course();
     this._tracks();
     this._ui();
@@ -130,7 +149,7 @@ export class SkiRun {
     let k = 0;
     if (s.style === 'slalom') for (const g of s.gates) if (g.d > 16) put('gate', g.d, g.off, null, 1.5);
     for (let d = 20; s.style !== 'slalom' && d < L - 14; d += gateGap, k++) {
-      const o = (k % 2 ? 1 : -1) * hw * (0.35 + rnd() * 0.4);
+      const o = (k % 2 ? 1 : -1) * hw * (0.52 + rnd() * 0.3); // il faut tourner pour les prendre
       const b = new Builder();
       const m = k % 2 ? MAT.blue : MAT.red;
       for (const x of [-1.9, 1.9]) {
@@ -311,6 +330,7 @@ export class SkiRun {
         <div class="ski-coins num">🪙 <b id="k-coins">0</b></div></div>
       <div class="ski-medals num"><span>🥇 ${t.gold.toFixed(1).replace('.', ',')}</span><span>🥈 ${t.silver.toFixed(1).replace('.', ',')}</span><span>🥉 ${t.bronze.toFixed(1).replace('.', ',')}</span></div>
       <div class="ski-bar"><i id="k-bar"></i><em>🏁</em></div>
+      <div class="ski-off num" id="k-off"></div>
       <div class="ski-msg" id="k-msg"></div>
       <div class="ski-combo num" id="k-combo"></div>
       <div class="ski-speed num"><b id="k-speed">0</b><small>km/h</small></div>
@@ -395,137 +415,209 @@ export class SkiRun {
     this.g.world.people.write(this.p);
   }
 
+  /** départ : au sommet de la piste, dans son axe */
+  _spot() {
+    const P = this.slope.path, [i] = P._idx(5);
+    P.sample(5, 0, _p);
+    this.X = _p.x; this.Z = _p.z; this.Y = _p.y;
+    this.yaw = Math.atan2(P.tx[i], P.tz[i]);
+    this.pIdx = i;
+  }
+
+  /** tout ce qu'on peut heurter hors des pistes, rangé par cases de 10 m ; et les zones damées */
+  _obstacles() {
+    const W = this.g.world, H = (this.hash = new Map()), put = (x, z, r, k, h) => { const key = Math.floor(x / 10) + ',' + Math.floor(z / 10); let l = H.get(key); if (!l) H.set(key, (l = [])); l.push({ x, z, r, k, h, seen: 0 }); };
+    for (const t of W.nature.trees) if (!t.hidden) put(t.x, t.z, 0.42 * t.s + 0.2, 'arbre', 5 * t.s);
+    for (const r of W.nature.rocks) if (!r.gone) put(r.x, r.z, 0.75 * r.s, 'rocher', 1.2 * r.s);
+    for (const l of Object.values(W.lifts)) {
+      if (!l.built) continue;
+      for (const q of [l.base, l.top]) put(q.x, q.z, 4.2, 'gare', 9);
+      for (const t of l.towers || []) put(t.position.x, t.position.z, 0.7, 'pylône', 14);
+    }
+    for (const id in W.plots) { const e = W.plots[id]; if (e.plot.mountain && this.g.state.plots[id]) put(e.pos.x, e.pos.z, 8, 'chalet', 10); }
+    this.pk = new Set();
+    for (const sl of Object.values(W.slopes)) {
+      if (!sl.built) continue;
+      const P = sl.path, hw = sl.def.width / 2 + 1;
+      for (let i = 0; i < P.n; i += 2) for (let o = -hw; o <= hw; o += 3) this.pk.add(((P.x[i] - P.tz[i] * o) >> 2) + ',' + ((P.z[i] + P.tx[i] * o) >> 2));
+    }
+  }
+  _near(x, z, f) {
+    const cx = Math.floor(x / 10), cz = Math.floor(z / 10);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = this.hash.get(cx + i + ',' + (cz + j)); if (l) for (const o of l) f(o); }
+  }
+
+  /** où en est-on par rapport à la piste : distance parcourue et écart */
+  _project() {
+    const P = this.slope.path;
+    let bi = this.pIdx, bd = Infinity;
+    const scan = (a, b, st = 1) => { for (let i = Math.max(0, a); i < Math.min(P.n, b); i += st) { const d = (P.x[i] - this.X) ** 2 + (P.z[i] - this.Z) ** 2; if (d < bd) { bd = d; bi = i; } } };
+    scan(this.pIdx - 14, this.pIdx + 26);
+    if (bd > 900) scan(0, P.n, 3);
+    this.pIdx = bi;
+    const ex = this.X - P.x[bi], ez = this.Z - P.z[bi];
+    this.d = clamp(P.cum[bi] + ex * P.tx[bi] + ez * P.tz[bi], 0, P.length);
+    this.off = -ex * P.tz[bi] + ez * P.tx[bi];
+    // plus loin que le bout de la piste, ou loin au-dessus : l'écart réel
+    if (bi === 0 || bi >= P.n - 1) { const r = Math.sqrt(bd); if (r > Math.abs(this.off) + 8) this.off = (Math.sign(this.off) || 1) * r; }
+  }
+
   _run(dt, time) {
-    const s = this.slope, L = s.length;
+    const s = this.slope, P = s.path, L = s.length, G = 13.5 * (THEME.gravity || 1);
     this.time += dt;
-    let st = this.keys.r - this.keys.l;
-    for (const k of this.touch.values()) st += k === 'r' ? 1 : -1;
-    st = clamp(st, -1, 1);
+    let l = this.keys.l ? 1 : 0, r = this.keys.r ? 1 : 0;
+    for (const k of this.touch.values()) if (k === 'r') r = 1; else l = 1;
+    const brake = l && r && !this.air, st = brake ? 0 : r - l;
     this.steer = lerp(this.steer, st, clamp(dt * 11, 0, 1));
-    const grade = s.path.gradeAt(this.d);
-    const hw = s.def.width / 2;
-    const offp = Math.abs(this.off) > hw;
+    this.idle = Math.abs(st) < 0.1 && !brake ? this.idle + dt : 0; // commandes lâchées : on revient vers la piste
+    const hw = s.def.width / 2, on = Math.abs(this.off) <= hw + 1, pack = on || this.pk.has((this.X >> 2) + ',' + (this.Z >> 2));
+    // pente sous les skis, et ligne de plus grande pente
+    const e = 2.2, dx = Math.sin(this.yaw), dz = Math.cos(this.yaw), h0 = heightAt(this.X, this.Z);
+    const tan = (h0 - heightAt(this.X + dx * e, this.Z + dz * e)) / e, cosG = 1 / Math.sqrt(1 + tan * tan), grade = tan * cosG;
+    const gx = heightAt(this.X - e, this.Z) - heightAt(this.X + e, this.Z), gz = heightAt(this.X, this.Z - e) - heightAt(this.X, this.Z + e), fall = Math.atan2(gx, gz), steep = Math.hypot(gx, gz) / (2 * e);
 
     if (this.crash > 0) {
       this.crash -= dt;
-      this.v = Math.max(0.6, this.v - 14 * dt);
+      this.v = Math.max(2, this.v - 12 * dt);
       this.p.pose = 'fall';
       this.p.phase += dt * 9;
-      if (this.crash <= 0) { this.v = 3.5; this.inv = 1.6; this.theta = 0; }
+      if (this.crash <= 0) { this.v = Math.max(this.v, 6); this.inv = 1.6; }
     } else {
-      let vt = targetSpeed(grade) * (1 - 0.3 * Math.abs(this.theta)) * (offp && !this.air ? 0.5 : 1);
+      let vt = grade > -0.03 ? targetSpeed(grade) : Math.max(2.4, 6.9 + 15 * grade);
+      vt *= (pack || this.air ? 1 : 0.88) * (1 - 0.15 * Math.abs(this.steer));
+      if (this.slowT > 1.5) vt = Math.max(vt, 7);
+      if (brake) vt = Math.min(vt, 2.2);
       if (this.boost > 0) { this.boost -= dt; vt *= 1.5; }
-      this.v += (vt - this.v) * clamp(dt * (this.boost > 0 ? 4 : 1.25), 0, 1);
+      const k = this.boost > 0 ? 4 : brake ? 3 : vt > this.v ? 1.3 : 0.75; // on garde son élan
+      if (!this.air) this.v += (vt - this.v) * clamp(dt * k, 0, 1);
       if (!this.air) {
-        this.theta += this.steer * 2.9 * dt;
-        this.theta -= this.theta * (Math.abs(st) > 0.1 ? 0.7 : 3.2) * dt;
-        this.theta = clamp(this.theta, -1.05, 1.05);
+        this.yaw -= this.steer * lerp(2.7, 1.75, clamp(this.v / 22, 0, 1)) * dt;
+        if (Math.abs(st) < 0.1 && !brake) {
+          if (Math.abs(this.off) <= (this.idle > 2 ? hw + 26 : hw + 2)) {
+            // on suit la piste tout seul, en visant un point plus bas
+            const [j, q] = P._idx(Math.min(L, this.d + 7 + this.v * 0.5)), ax = lerp(P.x[j], P.x[j + 1], q), az = lerp(P.z[j], P.z[j + 1], q);
+            this.yaw = angleLerp(this.yaw, Math.atan2(ax - this.X, az - this.Z), clamp(dt * 3.4, 0, 1));
+          } else if (steep > 0.07) this.yaw = angleLerp(this.yaw, fall, clamp(dt * (grade < 0 ? 1.5 : 0.45), 0, 1));
+        }
+        // commandes lâchées loin de tout : on met le cap sur l'arrivée
+        if (this.idle > 4 && Math.abs(this.off) > hw + 26) { this.slowT = Math.max(this.slowT, 1.6); this.yaw = angleLerp(this.yaw, Math.atan2(s.end.x - this.X, s.end.z - this.Z), clamp(dt * 1.3, 0, 1)); }
+        // presque arrêté face à la pente : les skis se tournent vers la descente
+        if (this.v < 4 && grade < 0.03 && steep > 0.07 && !brake && this.slowT < 1.5) this.yaw = angleLerp(this.yaw, fall, clamp(dt * 2.2, 0, 1));
+        // sur un replat ou dans un creux : pas de patineur vers la piste, ou vers le bas du domaine
+        this.slowT = this.v < 5.2 && !brake ? this.slowT + dt : Math.max(0, this.slowT - dt * 2);
+        if (this.slowT > 1.5 && Math.abs(st) < 0.1) {
+          const j = Math.abs(this.off) < 90 ? Math.min(P.n - 1, this.pIdx + 14) : P.n - 1;
+          this.yaw = angleLerp(this.yaw, Math.atan2(P.x[j] - this.X, P.z[j] - this.Z), clamp(dt * 2, 0, 1));
+        }
       } else {
         this.spin += this.steer * 8.2 * dt;
         if (this.flipOn) this.flip = Math.min(1, this.flip + dt / 0.72);
       }
     }
-    const prevD = this.d;
-    this.d += this.v * Math.cos(this.theta) * dt;
-    this.off += this.v * Math.sin(this.theta) * dt;
-    // force centrifuge dans les virages de la piste
-    const [i] = s.path._idx(this.d);
-    const j = Math.min(s.path.n - 1, i + 3);
-    const curl = s.path.tx[i] * s.path.tz[j] - s.path.tz[i] * s.path.tx[j];
-    if (!this.air) this.off -= clamp(curl, -0.4, 0.4) * this.v * 0.75 * dt;
-    const lim = hw + 3.4;
-    if (Math.abs(this.off) > lim) {
-      this.off = Math.sign(this.off) * lim;
-      this.theta *= -0.35;
-      if (this.v > 7 && this.crash <= 0) { this.v *= 0.72; this.rig.shake = 0.5; sfx('hit'); this._break(); }
-    }
-    // saut
+    const prevD = this.d, mx = Math.sin(this.yaw), mz = Math.cos(this.yaw);
+    this.X += mx * this.v * (this.air ? 1 : cosG) * dt;
+    this.Z += mz * this.v * (this.air ? 1 : cosG) * dt;
+    // bords du monde : on glisse le long
+    const x0 = clamp(this.X, -400, 400), z0 = clamp(this.Z, zMin() + 30, 250);
+    if (x0 !== this.X || z0 !== this.Z) { this.X = x0; this.Z = z0; this.yaw = angleLerp(this.yaw, fall, clamp(dt * 4, 0, 1)); this.v *= 1 - dt; }
+
+    // relief : on colle à la neige, on décolle sur les bosses et les barres
+    const h1 = heightAt(this.X, this.Z);
     if (this.air) {
       this.airT += dt;
-      this.vy -= 13.5 * (THEME.gravity || 1) * dt;
-      this.y += this.vy * dt;
-      if (this.y <= 0) this._land();
-    } else this.y = 0;
-    if (s.moguls.length && !this.air && this.d > 11 && this.d < L - 11) this.y = Math.abs(Math.sin(this.d * 1.96)) * 0.35;
+      this.vy -= G * dt;
+      this.Y += this.vy * dt;
+      this.y = this.Y - h1;
+      if (this.y <= 0) this._land((h1 - h0) / Math.max(dt, 1e-3) - this.vy);
+    } else {
+      this.vG = lerp(this.vG, clamp((h1 - this.Y) / Math.max(dt, 1e-3), -40, 40), clamp(dt * 12, 0, 1));
+      this.Y = h1;
+      this.y = 0;
+      const T = 0.34, ahead = heightAt(this.X + mx * this.v * T, this.Z + mz * this.v * T);
+      if (this.v > 9 && this.crash <= 0 && h1 + this.vG * T - 0.5 * G * T * T - ahead > (pack ? 1.9 : 1.25)) { this.vy = Math.max(this.vG, -12) + 0.6; this._takeoff(); }
+    }
+    this._project();
+    if (s.moguls.length && !this.air && on && this.d > 11 && this.d < L - 11) this.y = Math.abs(Math.sin(this.d * 1.96)) * 0.35;
     this.inv = Math.max(0, this.inv - dt);
+    this.wob = Math.max(0, this.wob - dt);
+    this.shave = Math.max(0, this.shave - dt);
 
-    // collisions
+    // arbres, rochers, pylônes : on les frôle, on les évite un peu, on rebondit
+    if (this.crash <= 0) this._near(this.X, this.Z, (o) => {
+      const ox = this.X - o.x, oz = this.Z - o.z, q = Math.hypot(ox, oz) || 0.01;
+      if (this.Y - heightAt(o.x, o.z) > o.h) return;
+      const rr = o.r + 0.45;
+      if (q < rr) {
+        const nx = ox / q, nz = oz / q, vn = -(mx * nx + mz * nz) * this.v;
+        this.X = o.x + nx * rr;
+        this.Z = o.z + nz * rr;
+        if (vn <= 0.5) return;
+        if (vn > (o.k === 'arbre' ? 21 : 19.5) && this.inv <= 0) { this._crash(); return; } // vrai gros choc de face, seulement
+        const tx = mx + nx * (vn / this.v) * 1.35, tz = mz + nz * (vn / this.v) * 1.35;
+        this.yaw = Math.atan2(tx, tz);
+        this._bump(1 - 0.4 * clamp(vn / this.v, 0, 1), o.k === 'arbre' ? 'timber' : 'hit');
+      } else if (!this.air && q < o.r + 7 && Math.abs(st) < 0.1 && this.v > 5) {
+        // un coup de carre pour l'éviter
+        const al = -(ox * mx + oz * mz), side = ox * mz - oz * mx;
+        if (al > 0.5 && Math.abs(side) < o.r + 1.1) this.yaw += (side >= 0 ? 1 : -1) * 2 * dt;
+      }
+      if (q < o.r + 1.7 && q > rr && this.v > 11 && !pack && !o.seen && this.shave <= 0) { o.seen = 1; this.shave = 0.6; this.coins += 2; this._hit(); this.msg('FRÔLÉ ! +2 🪙', 'cyan'); sfx('gate', this.combo); }
+    });
+
+    // objets de la piste
     for (const it of this.items) {
       if (!it.on) continue;
-      const cross = it.d > prevD - 0.4 && it.d <= this.d + 0.4;
       if (it.type === 'gate') {
-        if (cross && it.d > prevD && it.d <= this.d) {
+        if (it.d <= this.d) {
           it.on = false;
-          if (Math.abs(it.off - this.off) < it.r) {
-            this.gatesOk++;
-            this._hit(it);
-            this.v += 1.6;
-            sfx('gate', this.combo);
-          } else this._break();
+          if (it.d > prevD && Math.abs(it.off - this.off) < it.r) { this.gatesOk++; this._hit(it); this.v += 1.6; sfx('gate', this.combo); } else this._miss(on);
         }
         continue;
       }
+      if (Math.abs(it.d - this.d) > 9) continue;
+      const q = Math.hypot(it.pos.x - this.X, it.pos.z - this.Z);
       if (it.type === 'coin') {
-        if (Math.abs(it.d - this.d) < 1.3 && Math.abs(it.off - this.off) < it.r + 0.35 && this.y < 2.4) {
-          it.on = false;
-          this.coins += 1 + Math.min(4, Math.floor(this.combo / 5));
-          sfx('coin2', this.coins);
-          this.g.world.fx.sparkle(it.pos.x, it.pos.y + 1.2, it.pos.z);
-        }
+        if (q < it.r + 0.75 && this.y < 2.6) { it.on = false; this.coins += 1 + Math.min(4, Math.floor(this.combo / 5)); sfx('coin2', this.coins); this.g.world.fx.sparkle(it.pos.x, it.pos.y + 1.2, it.pos.z); }
         continue;
       }
-      if (Math.abs(it.d - this.d) > 1.5 || Math.abs(it.off - this.off) > it.r) continue;
-      if (it.type === 'boost' && !this.air) {
+      if (q > it.r + 0.6) continue;
+      if (it.type === 'boost' && !this.air) { it.on = false; this.boost = 1.5; this.msg('TURBO !', 'cyan'); sfx('boost'); }
+      else if (it.type === 'ramp' && !this.air) { it.on = false; this.vy = Math.max(this.vG, -9) + 5 + this.v * 0.32; this._takeoff(); sfx('jump'); }
+      else if (it.type === 'gift') { it.on = false; it.mesh.visible = false; this.coins += 15; this.msg('+15 🪙 CADEAU !', 'gold'); this.g.world.fx.confetti(it.pos.x, it.pos.y + 2, it.pos.z, 40); sfx('win'); }
+      else if (['snowman', 'rock', 'log'].includes(it.type) && this.inv <= 0 && this.crash <= 0 && this.y < (it.type === 'log' ? 0.9 : 1.6)) {
         it.on = false;
-        this.boost = 1.5;
-        this.msg('TURBO !', 'cyan');
-        sfx('boost');
-      } else if (it.type === 'ramp' && !this.air) {
-        it.on = false;
-        this.vy = 5 + this.v * 0.32;
-        this._takeoff();
-        sfx('jump');
-      } else if (it.type === 'gift') {
-        it.on = false;
-        it.mesh.visible = false;
-        this.coins += 15;
-        this.msg('+15 🪙 CADEAU !', 'gold');
-        this.g.world.fx.confetti(it.pos.x, it.pos.y + 2, it.pos.z, 40);
-        sfx('win');
-      } else if (['snowman', 'rock', 'log'].includes(it.type) && this.inv <= 0 && this.crash <= 0 && this.y < (it.type === 'log' ? 0.9 : 1.6)) {
-        it.on = false;
-        if (it.type === 'snowman') {
-          it.mesh.visible = false;
-          this.g.world.fx.puff(it.pos.x, it.pos.y + 1, it.pos.z, 36, 1.2, 6);
-          this.v *= 0.55;
-          this.rig.shake = 0.6;
-          this.msg('POUF !', '');
-          sfx('hit');
-          this._break();
-        } else this._crash();
+        if (it.type === 'snowman') { it.mesh.visible = false; this.g.world.fx.puff(it.pos.x, it.pos.y + 1, it.pos.z, 36, 1.2, 6); this.coins++; this.msg('POUF ! +1 🪙', ''); this._bump(0.9, 'hit', true); }
+        else if (it.type === 'log') { this.vy = Math.max(this.vG, -9) + 4.2; this._takeoff(); this._bump(0.9, 'hit', true); } // le tronc fait décoller
+        else if (this.v > 23) this._crash();
+        else { this.yaw += (it.off > this.off ? 1 : -1) * 0.5; this._bump(0.72, 'hit'); }
       }
     }
-    // autres skieurs
+    // autres skieurs : on se bouscule, personne ne tombe
     if (this.inv <= 0 && this.crash <= 0 && this.y < 1.4) {
       for (const v of this.g.sim.list) {
-        if (v.action?.t !== 'ski' || v.action.slope !== s || v.action.fall > 0) continue;
-        if (v.pos.distanceToSquared(this.p.pos) < 1.7) {
-          v.action.fall = 2.2;
-          v.sat -= 3;
-          this.g.bubble(v, '😡');
-          this._crash();
-          break;
-        }
+        if (v.action?.t !== 'ski' || v.action.fall > 0 || v.pos.distanceToSquared(this.p.pos) > 1.7) continue;
+        v.sat -= 1;
+        this.g.bubble(v, '😮');
+        const side = (v.pos.x - this.X) * mz - (v.pos.z - this.Z) * mx;
+        this.yaw += (side > 0 ? -1 : 1) * 0.4;
+        this._bump(0.85, 'hit');
+        break;
       }
     }
-    if (this.d >= L - 2.4) this._finish();
+    // hors-piste : la poudreuse rapporte
+    if (!pack && !this.air && this.v > 5) {
+      this.wild += this.v * dt;
+      if (this.wild - this.wildC > 30) { this.wildC += 30; this.coins += 2; this.points += 8; this.g.world.fx.sparkle(this.X, this.Y + 1.2, this.Z); sfx('coin2', this.coins); }
+    }
+    if ((this.d >= L - 2.4 && Math.abs(this.off) < hw + 6) || Math.hypot(this.X - s.end.x, this.Z - s.end.z) < hw) { this._finish(); return; }
+    if (this.time > 4 && this.Z > Math.max(38, s.end.z + (Math.abs(this.off) < hw + 14 ? 5 : 0))) { this.free = true; this._finish(); return; } // arrivé en bas par un autre chemin
 
     // gerbes et traces
     if (!this.air && this.crash <= 0) {
       this._addTrack();
-      const n = Math.abs(this.theta) * this.v * 0.14 + (offp ? 2 : 0);
+      const n = Math.abs(this.steer) * this.v * 0.13 + (pack ? 0 : 2.4) + (brake ? 3 : 0);
       for (let k = 0; k < n; k++) if (Math.random() < 0.7) {
-        const sd = Math.sign(this.theta) || 1;
+        const sd = Math.sign(this.steer) || (Math.random() < 0.5 ? -1 : 1);
         this.g.world.fx.spray(this.p.pos.x, this.p.pos.y, this.p.pos.z, -Math.cos(this.p.yaw) * sd * 1.4, Math.sin(this.p.yaw) * sd * 1.4);
       }
     }
@@ -536,7 +628,36 @@ export class SkiRun {
     this.$('k-speed').textContent = Math.round(this.v * 5.4);
     this.$('k-bar').style.height = clamp((this.d / L) * 100, 0, 100) + '%';
     this.el.querySelector('.ski-lines').style.opacity = clamp((this.v - 12) / 9, 0, 0.85);
+    // repère hors-piste : distance, et de quel côté se trouve la piste
+    const far = Math.abs(this.off) - hw, box = this.$('k-off');
+    const show = far > 3 && this.time > 2;
+    box.classList.toggle('on', show);
+    if (show) {
+      const i = Math.min(P.n - 1, this.pIdx + 10), px = P.x[i] - this.X, pz = P.z[i] - this.Z, side = px * mz - pz * mx, front = px * mx + pz * mz;
+      const t = `🏔️ Hors-piste ${Math.round(this.wild)} m${far > 14 ? ` · piste ${front > Math.abs(side) * 2.2 ? '▲' : side > 0 ? '◀' : '▶'}` : ''}`;
+      if (box.textContent !== t) box.textContent = t;
+    }
     setWind(0.1 + this.v * 0.016);
+  }
+
+  /** porte manquée : une seconde de plus (couper tout droit ne donne pas l'or) */
+  _miss(show) {
+    this.missed++;
+    this.time += 1;
+    if (this.combo > 2) this._break();
+    if (show) this.msg('Porte ratée · +1 s', 'red small');
+  }
+
+  /** petit choc : on vacille, on continue */
+  _bump(keep, snd, soft) {
+    this.v = Math.max(4, this.v * keep);
+    this.inv = Math.max(this.inv, 0.45);
+    if (this.wob > 0.2) return;
+    this.wob = 0.45;
+    this.rig.shake = Math.max(this.rig.shake, soft ? 0.25 : 0.45);
+    this.g.world.fx.puff(this.p.pos.x, this.p.pos.y + 0.6, this.p.pos.z, 14, 0.9, 5);
+    if (!soft && this.combo > 2) this.combo = Math.ceil(this.combo / 2);
+    sfx(snd);
   }
 
   _hit() {
@@ -559,31 +680,45 @@ export class SkiRun {
     this.$('k-combo').textContent = '';
   }
 
+  /** vraie grosse chute : rare, et on repart tout de suite */
   _crash() {
-    this.crash = 1.15;
+    this.crash = 0.95;
+    this.falls++;
     this.air = false;
+    this.Y = heightAt(this.X, this.Z);
     this.y = 0;
     this.spin = this.flip = 0;
+    this.flipOn = false;
     this.boost = 0;
     this._break();
     this.rig.shake = 1.1;
-    this.msg('AÏE !', 'red');
+    this.msg('GROSSE CHUTE !', 'red');
     sfx('crash');
     this.g.world.fx.puff(this.p.pos.x, this.p.pos.y + 0.6, this.p.pos.z, 40, 1.2, 7);
   }
 
-  _land() {
+  /** impact : vitesse à laquelle on rencontre la neige */
+  _land(impact = 0) {
+    this.Y = heightAt(this.X, this.Z);
     this.y = 0;
     this.air = false;
+    this.vG = 0;
     const turns = this.spin / (Math.PI * 2);
-    const full = Math.round(turns);
-    const rest = Math.abs(turns - full);
-    const badFlip = this.flipOn && this.flip < 0.8;
-    if (rest > 0.24 || badFlip) { this._crash(); return; }
+    let full = Math.round(turns);
+    const rest = Math.abs(turns - full), badFlip = this.flipOn && this.flip < 0.45;
+    // figure ratée : on vacille, sans tomber ; seule une énorme chute de haut fait mal
+    if (impact > 32 && (rest > 0.2 || badFlip)) { this._crash(); return; }
+    if (rest > 0.38 || badFlip) {
+      this.spin = this.flip = 0;
+      this.flipOn = false;
+      this.msg('Presque !', '');
+      this._bump(0.75, 'land');
+      return;
+    }
     let pts = 0, name = '';
     if (full) { pts += Math.abs(full) * 100; name = `${Math.abs(full) * 360}°`; }
     if (this.flipOn) { pts += 160; name += (name ? ' + ' : '') + 'BACKFLIP'; }
-    if (!name && this.airT > 1) { pts = 30; name = 'GROS SAUT'; }
+    if (!name && this.airT > 1) { pts = 30 + Math.round(this.airT * 20); name = this.airT > 2 ? 'ENVOL GÉANT' : 'GROS SAUT'; }
     this.spin = this.flip = 0;
     this.flipOn = false;
     this.rig.shake = Math.min(0.5, this.airT * 0.3);
@@ -602,19 +737,18 @@ export class SkiRun {
 
   /** place le skieur dans le monde */
   _place(dt) {
-    const s = this.slope, v = this.p;
-    s.path.sample(this.d, this.off, _p);
-    const [i] = s.path._idx(this.d);
-    const tx = s.path.tx[i], tz = s.path.tz[i];
-    const c = Math.cos(this.theta), sn = Math.sin(this.theta);
-    const dx = tx * c - tz * sn, dz = tz * c + tx * sn;
-    this.dirYaw = Math.atan2(dx, dz);
+    const v = this.p;
+    const dx = Math.sin(this.yaw), dz = Math.cos(this.yaw);
+    const gy = heightAt(this.X, this.Z);
+    _p.set(this.X, this.air ? Math.max(this.Y, gy) : gy + this.y, this.Z);
+    this.theta = this.steer * 0.5;
+    this.dirYaw = this.yaw;
     v.pos.copy(_p);
-    v.pos.y += 0.24 + this.y;
+    v.pos.y += 0.24;
     v.yaw = this.dirYaw - (this.air ? this.spin : 0);
     const h2 = heightAt(_p.x + dx * 2, _p.z + dz * 2);
-    v.pitch = this.air ? 0.1 : Math.atan2(_p.y - h2, 2);
-    v.roll = this.air ? 0 : lerp(v.roll, this.steer * 0.5 + this.theta * 0.25, clamp(dt * 12, 0, 1));
+    v.pitch = this.air ? 0.1 : Math.atan2(_p.y - this.y - h2, 2);
+    v.roll = this.air ? 0 : lerp(v.roll, this.steer * 0.62 + (this.wob > 0 ? Math.sin(this.wob * 38) * 0.4 * (this.wob / 0.45) : 0), clamp(dt * 12, 0, 1));
     v.flip = this.flipOn ? -Math.PI * 2 * smoothstep(0, 1, this.flip) : 0;
     if (this.crash <= 0) v.pose = this.state === 'intro' ? 'stand' : this.air ? 'jump' : 'ski';
     if (this.inv > 0 && Math.floor(this.inv * 12) % 2) v.pose = 'hidden';
@@ -625,7 +759,7 @@ export class SkiRun {
     const v = this.p;
     const port = view.h > view.w;
     // près de la gare de départ la caméra se rapproche pour ne pas entrer dedans
-    const near = smoothstep(5, 24, this.d);
+    const near = smoothstep(0.2, 2.2, this.state === 'run' ? this.time : this.time ? 9 : 0);
     const back = lerp(4.6, port ? 9 : 8, near), up = lerp(port ? 6.4 : 5.2, port ? 4.9 : 3.9, near);
     this.camYaw = this.camYaw === undefined || this.state === 'intro' && this.t < 0.05 ? this.dirYaw : angleLerp(this.camYaw, this.dirYaw, clamp(dt * 4.2, 0, 1));
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
@@ -633,7 +767,7 @@ export class SkiRun {
     const ox = fx * Math.cos(orbit) - fz * Math.sin(orbit), oz = fz * Math.cos(orbit) + fx * Math.sin(orbit);
     _q.set(v.pos.x - ox * back, v.pos.y - this.y * 0.5 + up, v.pos.z - oz * back);
     _q.y = Math.max(_q.y, heightAt(_q.x, _q.z) + (port ? 4.3 : 3.5));
-    this.camPos.lerp(_q, clamp(dt * (this.state === 'run' ? 9 : 3.5), 0, 1));
+    this.camPos.lerp(_q, clamp(dt * (this.state === 'run' ? 10 : 3.5), 0, 1));
     const fl = heightAt(this.camPos.x, this.camPos.z) + 2.6;
     if (this.camPos.y < fl) this.camPos.y = fl;
     const ahead = this.state === 'run' ? 8 : 2;
@@ -649,6 +783,12 @@ export class SkiRun {
   }
 
   // ────────── fin ──────────
+  /** valeur des pièces ramassées */
+  _cash() {
+    const k = 0.25 * talent('champion'), cash = this.coins * Math.max(1, Math.round(this.g.fairPrice() * 0.055 * (1 + k)));
+    this.g._tg('champion', (cash * k) / (1 + k));
+    return cash;
+  }
   _finish() {
     this.state = 'end';
     this.t = 0;
@@ -659,21 +799,19 @@ export class SkiRun {
     this.p.roll = 0;
     const S = this.g.state;
     const id = this.slope.id;
-    const T = this.time;
-    const medal = T <= this.par.gold ? 3 : T <= this.par.silver ? 2 : T <= this.par.bronze ? 1 : 0;
+    for (const it of this.items) if (it.type === 'gate' && it.on) { it.on = false; if (!this.free) { this.missed++; this.time += 1; } }
+    const T = this.time, free = this.free;
+    const medal = free ? 0 : T <= this.par.gold ? 3 : T <= this.par.silver ? 2 : T <= this.par.bronze ? 1 : 0;
     const rec = { ...this.record(id) };
     const better = medal > rec.medal;
-    const newBest = !rec.best || T < rec.best;
+    const newBest = !free && (!rec.best || T < rec.best);
     const fair = this.g.fairPrice();
-    const coinVal = Math.max(1, Math.round(fair * 0.055 * (1 + 0.25 * talent('champion'))));
-    const cash = this.coins * coinVal;
-    const ck = 0.25 * talent('champion');
-    this.g._tg('champion', (cash * ck) / (1 + ck));
+    const cash = this._cash();
     const bonus = better ? Math.round(fair * [0, 5, 10, 20][medal] - fair * [0, 5, 10, 20][rec.medal]) : 0;
     if (newBest) rec.best = +T.toFixed(2);
     if (medal === 3 && rec.medal < 3) this.g.gems(EARN.gold, 'Médaille d’or');
     rec.medal = Math.max(rec.medal, medal);
-    S.ski[id] = rec;
+    if (!free) S.ski[id] = rec;
     if (medal === 3) S.flags.gold = true;
     this.g.count('ski');
     this.g.earn('bonus', cash + bonus);
@@ -683,27 +821,30 @@ export class SkiRun {
     for (const x of [-4, 0, 4]) this.g.world.fx.confetti(this.p.pos.x + x, this.p.pos.y + 4, this.p.pos.z, 45);
     sfx(medal === 3 ? 'level' : 'win');
     for (const z of this.el.querySelectorAll('.ski-pad, .ski-jump')) z.style.display = 'none';
-    this.msg('ARRIVÉE !', 'huge gold');
-    setTimeout(() => this.state === 'end' && this._results({ T, medal, newBest, cash, bonus, rec }), 1300);
+    this.msg(free ? 'EN BAS !' : 'ARRIVÉE !', 'huge gold');
+    setTimeout(() => this.state === 'end' && this._results({ T, medal, newBest, cash, bonus, rec, free }), 1300);
   }
 
   _results(r) {
     const d = document.createElement('div');
     d.className = 'ski-res';
-    d.innerHTML = `<div class="panel"><div class="rays"></div>
+    d.innerHTML = `<div class="panel"><div class="rays"></div><div class="fit">
       <div class="res-medal">${r.medal ? MEDALS[r.medal] : '🎿'}</div>
-      <h2>${r.medal === 3 ? 'Médaille d’or !' : r.medal === 2 ? 'Médaille d’argent' : r.medal === 1 ? 'Médaille de bronze' : 'Piste terminée'}</h2>
-      <p class="sub">${this.slope.def.name} · piste ${DIFF[this.slope.def.diff].label.toLowerCase()}</p>
-      <div class="grid num"><div><b>${r.T.toFixed(2).replace('.', ',')} s</b><small>${r.newBest ? 'Nouveau record !' : 'Record ' + r.rec.best.toFixed(2).replace('.', ',')}</small></div><div><b>🪙 ${this.coins}</b><small>Pièces</small></div><div><b>×${this.bestCombo}</b><small>Combo max</small></div></div>
+      <h2>${r.free ? 'Descente libre !' : r.medal === 3 ? 'Médaille d’or !' : r.medal === 2 ? 'Médaille d’argent' : r.medal === 1 ? 'Médaille de bronze' : 'Piste terminée'}</h2>
+      <p class="sub">${this.slope.def.name} · ${r.free || !(this.gatesOk + this.missed) ? `piste ${DIFF[this.slope.def.diff].label.toLowerCase()}` : `portes ${this.gatesOk}/${this.gatesOk + this.missed}${this.missed ? ` · +${this.missed} s` : ''}`}</p>
+      <div class="grid num">${r.free || this.wild > 60 ? `<div><b>🏔️ ${Math.round(this.wild)} m</b><small>Hors-piste</small></div>` : ''}${r.free ? '' : `<div><b>${r.T.toFixed(2).replace('.', ',')} s</b><small>${r.newBest ? 'Nouveau record !' : 'Record ' + r.rec.best.toFixed(2).replace('.', ',')}</small></div>`}<div><b>🪙 ${this.coins}</b><small>Pièces</small></div><div><b>×${this.bestCombo}</b><small>Combo max</small></div></div>
       <div class="box"><div class="kv"><span>Pièces</span><b class="num">+${fmtMoney(r.cash)}</b></div>${r.bonus ? `<div class="kv"><span>Prime de médaille</span><b class="num">+${fmtMoney(r.bonus)}</b></div>` : ''}<div class="kv total"><span>Total</span><b class="num good">+${fmtMoney(r.cash + r.bonus)}</b></div></div>
-      <button class="gbtn green grow again">🔁 Rejouer</button><button class="gbtn blue grow back">🏔️ Retour à la station</button></div>`;
+      <div class="obtns"><button class="gbtn green grow again">🔁 Rejouer</button><button class="gbtn blue grow home2">🏔️ Retour</button></div></div></div>`;
     this.el.append(d);
+    this.hud._fit(d.querySelector('.fit'), d.querySelector('.panel'), 0.6);
     d.querySelector('.again').addEventListener('click', () => { const id = this.slope.id; sfx('click'); this.quit(true); this.start(id); });
-    d.querySelector('.back').addEventListener('click', () => { sfx('click'); this.quit(); });
+    d.querySelector(".home2").addEventListener('click', () => { sfx('click'); this.quit(); });
   }
 
   quit(quick = false) {
     if (!this.state) return;
+    // on s'arrête en route : les pièces ramassées sont à nous
+    if (this.state === 'run' && this.coins > 0) { const c = this._cash(); this.g.earn('bonus', c); this.g.addXp(4); this.hud.toast(`Descente : +${fmtMoney(c)}`, '🎿', 'gold'); }
     this._cleanup();
     const s = this.slope;
     this.cam.fov = this.fov0;

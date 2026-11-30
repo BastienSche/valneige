@@ -11,6 +11,7 @@ import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
 import { lockTag, installBuild } from './build.js';
 import { installShop } from './shop.js';
+import { Pager } from './pager.js';
 import { addGems } from '../shop/bank.js'; // triche
 import { advise, CAT_LABEL } from '../advisor.js';
 import { questDef } from '../progress.js';
@@ -100,6 +101,7 @@ export class HUD {
     this.toasts = el('toasts');
     this.root.append(this.toasts);
     this.sheet = el('sheet');
+    this.pager = new Pager(this.sheet);
     this.root.append(this.sheet);
     this.modal = el('modal');
     this.root.append(this.modal);
@@ -461,6 +463,7 @@ export class HUD {
     this.hidden = on;
     this.root.classList.toggle('off', on);
     this.pinsEl.classList.toggle('off', on);
+    this.flEl.classList.toggle('off', on);
     if (on) this.hover(null);
   }
 
@@ -685,7 +688,7 @@ export class HUD {
    */
   _nav(key, again) {
     const open = this.sheet.classList.contains('open');
-    const top = open ? this.sheet.querySelector('.body')?.scrollTop || 0 : 0;
+    const top = open ? this.pager.page : 0;
     this._scroll = 0;
     if (!this._backing) {
       if (!open || !this.navCur) this.navStack = [];
@@ -719,7 +722,7 @@ export class HUD {
     try { p.again(); } catch { this._backing = false; return false; }
     this._backing = false;
     const b = this.sheet.querySelector('.body');
-    if (b && this.sheet.classList.contains('open')) b.scrollTop = p.scroll;
+    if (b && this.sheet.classList.contains('open')) this.pager.go(p.scroll);
     return true;
   }
 
@@ -735,7 +738,7 @@ export class HUD {
   /** mémorise l'écran ouvert avant de passer en mode tracé ou placement ; renvoie de quoi y revenir */
   keepNav() {
     if (!this.sheet.classList.contains('open') || !this.navCur) return null;
-    const cur = { ...this.navCur, scroll: this.sheet.querySelector('.body')?.scrollTop || 0 };
+    const cur = { ...this.navCur, scroll: this.pager.page };
     const stack = [...(this.navStack || [])];
     return () => { this.navStack = stack; if (!this._reopen(cur)) this.goBack(); };
   }
@@ -755,11 +758,11 @@ export class HUD {
       b.addEventListener('click', () => { sfx('click'); this.goBack(); });
       this.sheet.querySelector('header')?.prepend(b);
     }
+    this.pager.attach();
     this._tabs();
     const body = this.sheet.querySelector('.body');
-    body?.addEventListener('scroll', () => this._more(), { passive: true });
     const keep = this._scroll;
-    if (body && keep) queueMicrotask(() => { body.scrollTop = keep; });
+    if (body && keep) queueMicrotask(() => this.pager.go(keep));
     this.bottom.classList.add('hide');
     this.live = null;
     this._shift();
@@ -781,7 +784,7 @@ export class HUD {
       this._tabOf[key] = n;
       secs.forEach((s, k) => { s.hidden = k !== n; });
       [...bar.children].forEach((b, k) => { b.classList.toggle('on', k === n); b.setAttribute('aria-selected', k === n); });
-      body.scrollTop = 0;
+      this.pager.page = 0;
       this._fitTab();
     };
     secs.forEach((s, k) => {
@@ -824,11 +827,8 @@ export class HUD {
       x.style.zoom = z;
     }
   }
-  /** repère « il y a une suite plus bas » */
-  _more() {
-    const b = this.sheet.querySelector('.body');
-    this.sheet.classList.toggle('more', !!b && b.scrollHeight - b.clientHeight - b.scrollTop > 14);
-  }
+  /** ce qui dépasse passe en pages */
+  _more() { this.pager.update(); }
 
   closeSheet() {
     this.sheet.classList.remove('more');
@@ -1013,7 +1013,7 @@ export class HUD {
         <p class="desc center" id="o-song"></p></section><section data-tab="👆 Aide">
         ${canFull ? '<button class="big alt" id="o-full"></button>' : ''}${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
-        <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
+        <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Ski : ◀ ▶ ensemble</span><b>Freiner</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
         <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>${testVisible() ? '<section data-tab="🧪 Test">' : '<div hidden>'}

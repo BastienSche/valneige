@@ -66,7 +66,7 @@ const METHODS = {
   _fillShop(keep) {
     const body = this.sheet.querySelector('.body.shop');
     if (!body) return;
-    const at = keep ? body.scrollTop : 0;
+    this.pager.page = keep ? this.pager.page : 0;
     this.sheet.querySelectorAll('.shoptabs button').forEach((b) => {
       b.classList.toggle('on', b.dataset.t === this.stab);
       b.querySelector('em').textContent = b.dataset.t === 'gratuit' ? (giftReady() ? 1 : 0) + (seasonReady() ? 1 : 0) || '' : '';
@@ -78,7 +78,6 @@ const METHODS = {
     body.dataset.tab = this.stab;
     ({ offres: () => this._shopOffers(body), ouvriers: () => this._shopWorkers(body), monnaie: () => this._shopMoney(body), gemmes: () => this._shopGems(body), gratuit: () => this._shopFree(body) })[this.stab]();
     if (payMode() === 'simulé' && this.stab !== 'gratuit') body.insertAdjacentHTML('afterbegin', '<p class="desc faux">🧪 Paiements simulés : aucun argent réel n’est débité.</p>');
-    body.scrollTop = at;
     this._more();
   },
 

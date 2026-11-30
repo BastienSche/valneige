@@ -36,6 +36,7 @@ const METHODS = {
   },
 
   _fillBuild(keep = 0) {
+    this.pager.page = keep;
     const g = this.g;
     const tab = this.tab;
     this.sheet.querySelectorAll('.tabs button').forEach((b) => {
@@ -57,7 +58,7 @@ const METHODS = {
     if (this.bview === 'mine') this._fillMine(body, mine);
     else if (tab === 'village') this._fillTown(body);
     else this._fillDomain(body, tab);
-    if (keep) body.scrollTop = keep;
+    this.pager.update();
     // les prix passent au vert dès qu'on a de quoi payer
     let last = -1;
     this.live = () => {
@@ -92,7 +93,7 @@ const METHODS = {
       c.innerHTML = `<button class="go"><span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b>${dots}<p class="num">${esc(this._glance(i))}</p></span></button>${i.upCost != null ? `<button class="price up num" data-cost="${i.upCost}" aria-label="Améliorer ${esc(i.name)}">⬆️<small>${fmtShort(i.upCost)}</small></button>` : '<span class="price done">Max</span>'}`;
       c.querySelector('.go').addEventListener('click', () => { sfx('click'); this.select(i.kind, i.id); });
       c.querySelector('.up')?.addEventListener('click', () => {
-        const top = body.scrollTop;
+        const top = this.pager.page;
         if (g.upgrade(i.kind, i.id)) this._fillBuild(top);
       });
       this._cardHover(c, i.kind, i.id);
@@ -130,7 +131,8 @@ const METHODS = {
     const spot = (find) => {
       const e = [...this.sheet.querySelectorAll('.bcard, .card')].find(find);
       if (!e) return;
-      this.sheet.querySelector('.body').scrollTop = Math.max(0, e.offsetTop - 150);
+      this.pager.update();
+      this.pager.show(e);
       e.classList.add('flash1');
     };
     if (act.t === 'place') {
@@ -186,7 +188,7 @@ const METHODS = {
       const m = S.money;
       if (Math.abs(m - last) >= 1) { last = m; body.querySelectorAll('[data-cost]').forEach((x) => x.classList.toggle('no', +x.dataset.cost > m)); }
       // les idées se mettent à jour toutes seules, sans bouger sous le doigt
-      if (Date.now() - t0 > 6000) { t0 = Date.now(); if (body.scrollTop < 40 && sig() !== cur) this._fillAdvice(); }
+      if (Date.now() - t0 > 6000) { t0 = Date.now(); if (!this.pager.page && sig() !== cur) this._fillAdvice(); }
     };
     this.live();
   },
@@ -265,9 +267,10 @@ const METHODS = {
       if (free) A.push('<button id="s-move"><i>📍</i>Déplacer</button>');
       A.push(why ? `<button id="s-nosell" class="off"><i>🔒</i>Vendre</button>` : `<button id="s-del" class="sell"><i>💸</i>Vendre<small class="num">+${fmtShort(g.sellValue(kind, id))}</small></button>`);
       h += `<div class="acts">${A.join('')}</div>`;
+      // sécurité : toujours en vue, juste sous les actions
+      if (kind === 'slope' && this.hazards?.exposed(W.slopes[id])) h += '<div class="riskrow"><span>❄️ Avalanche <b class="num" id="f-risk"></b><i class="meter wide risk"><i id="f-riskm"></i></i></span><button class="big warn num" id="f-purge"></button></div>';
       const seg = opts.filter((o) => o.k !== 'closed');
       h += seg.map((o) => `<div class="optrow"><span>${o.label}<small></small></span><div class="seg" data-k="${o.k}">${o.v.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div></div>`).join('');
-      if (kind === 'slope' && this.hazards?.exposed(W.slopes[id])) h += '<div class="optrow"><span>❄️ Risque d’avalanche <b class="num" id="f-risk"></b></span><i class="meter wide risk"><i id="f-riskm"></i></i><button class="big warn" id="f-purge"></button></div>';
       // détails
       h += `${this._links(links)}</section>`;
       h += `${isDeco ? '' : '<section data-tab="📊 Rendement"><div id="f-chart"></div><div class="box cells" id="f-yield"></div></section>'}<section data-tab="ℹ️ Infos">`;
@@ -333,7 +336,7 @@ const METHODS = {
       sfx('click');
       this.openAdvice('combo');
       const e = this.sheet.querySelector(`.combo[data-combo="${b.dataset.combo}"]`);
-      if (e) { this.sheet.querySelector('.body').scrollTop = Math.max(0, e.offsetTop - 130); e.classList.add('flash1'); }
+      if (e) { this.pager.update(); this.pager.show(e); e.classList.add('flash1'); }
     }));
   },
 

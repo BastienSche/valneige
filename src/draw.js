@@ -1,3 +1,4 @@
+import { rowPager } from './ui/pager.js';
 import { view } from './native.js';
 import * as THREE from 'three';
 import { LIFTS, SLOPES, STYLES, DIFF, LIFT_KITS, MASSIFS, UNLOCK, lv, diffOf } from './config.js';
@@ -224,12 +225,14 @@ export class DrawTool {
       const L = Object.values(this.g.world.lifts).filter((l) => l.built).sort((a, b) => b.top.y - a.top.y);
       box.innerHTML = L.map((l) => `<button data-l="${l.id}"><b>⛳ ${esc(l.def.name)}</b><small>${Math.round(1000 + l.top.y * 5)} m</small></button>`).join('');
       box.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this._summit(this.g.world.lifts[b.dataset.l]); }));
+      rowPager(box);
       return;
     }
     const far = this.pts.length > 1;
     box.innerHTML = `${this.joinOpt ? `<button class="join" data-j><b>🔀 Rejoindre</b><small>${esc(this.joinOpt.s.def.name)}</small></button>` : ''}${far ? '' : this.sugg.map((o, k) => `<button data-g="${k}" style="--c:${DIFF[o.q.diff].color}"><b><i></i>${DIFF[o.q.diff].label}</b><small>${o.icon} ${Math.round(o.q.length * 6)} m · ${fmtShort(o.q.cost)}</small></button>`).join('')}${this.busy && !far ? '<span class="wait">recherche…</span>' : ''}${!far && !this.busy && !this.sugg.length ? '<span class="wait">Pas de descente directe : touche une zone colorée</span>' : ''}`;
     box.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => this._use(this.sugg[+b.dataset.g])));
     box.querySelector('[data-j]')?.addEventListener('click', () => { sfx('click'); this._joinNow(); });
+    rowPager(box);
   }
 
   /** toucher en mode guidé */
@@ -989,6 +992,7 @@ export class DrawTool {
     if (this.zoneMat) this.zoneMat.opacity = 0.8 + Math.sin(time * 3.2) * 0.2;
     if (!this.mode || !this.rings) return;
     const v = this._v || (this._v = new THREE.Vector3());
+    const put = [];
     for (const r of this.rings) {
       const show = !this.lift || this.lift.id === r.id;
       const k = 1 + Math.sin(time * 4) * 0.12;
@@ -1000,7 +1004,11 @@ export class DrawTool {
       if (!ok) continue;
       // l'étiquette reste entière à l'écran, sous la barre du haut
       const hw = (r.hw ||= r.tag.offsetWidth / 2 || 60) + 10, W = view.w;
-      r.tag.style.transform = `translate(${clamp((v.x * 0.5 + 0.5) * W, hw, Math.max(hw, W - hw)).toFixed(1)}px, ${Math.max(104, (-v.y * 0.5 + 0.5) * view.h).toFixed(1)}px) translate(-50%,-100%)`;
+      let tx = clamp((v.x * 0.5 + 0.5) * W, hw, Math.max(hw, W - hw)), ty = Math.max(104, (-v.y * 0.5 + 0.5) * view.h);
+      // deux sommets proches : les étiquettes s'empilent au lieu de se recouvrir
+      for (let q = 0; q < 6; q++) { const o = put.find((c) => Math.abs(c.x - tx) < c.hw + hw - 12 && Math.abs(c.y - ty) < 34); if (!o) break; const rx = o.x + o.hw + hw - 8; if (q === 0 && rx + hw < W && rx - tx < 250) tx = rx; else ty = o.y + 35; }
+      put.push({ x: tx, y: ty, hw });
+      r.tag.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) translate(-50%,-100%)`;
     }
   }
 }

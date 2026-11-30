@@ -110,7 +110,7 @@ const METHODS = {
         rk.textContent = `${Math.round(r * 100)} %`;
         rk.className = 'num ' + (r > 0.6 ? 'badc' : r > 0.3 ? 'meh' : 'good');
         this.sheet.querySelector('#f-riskm').style.width = r * 100 + '%';
-        pg.textContent = r < 0.15 ? '✅ Piste sécurisée' : `💥 Tir préventif · ${fmtMoney(this.hazards.purgeCost())}`;
+        pg.textContent = r < 0.15 ? '✅ Sécurisée' : `💥 Tir préventif · ${fmtShort(this.hazards.purgeCost())}`;
         pg.classList.toggle('no', r < 0.15);
       }
     };
@@ -303,7 +303,9 @@ const METHODS = {
   openTalents() {
     this._nav('talents', () => this.openTalents());
     const S = this.g.state;
-    const W = 360, H = 800;
+    const land = this.land, W = land ? 740 : 360, H = land ? 360 : 800;
+    // téléphone couché : l'arbre se lit de gauche à droite
+    const X = (t) => (land ? t.y - 40 : t.x), Y = (t) => (land ? t.x : t.y);
     // pistes : du parent vers l'enfant, en courbe
     const links = [];
     for (const id in TALENTS) {
@@ -311,12 +313,13 @@ const METHODS = {
       for (const p of t.any || (t.req ? [t.req[0]] : [])) {
         const f = TALENTS[p];
         const dy = t.y - f.y, sway = t.any || f.branch === 'top' ? 0 : t.x > f.x ? 26 : -26;
-        links.push({ id, p, d: `M${f.x} ${f.y} C${f.x - sway} ${f.y + dy * 0.5} ${t.x + sway} ${t.y - dy * 0.5} ${t.x} ${t.y}`, c: BRANCHES[t.branch === 'end' ? f.branch : t.branch].color });
+        const pt = (x, y) => (land ? `${y - 40} ${x}` : `${x} ${y}`);
+        links.push({ id, p, d: `M${pt(f.x, f.y)} C${pt(f.x - sway, f.y + dy * 0.5)} ${pt(t.x + sway, t.y - dy * 0.5)} ${pt(t.x, t.y)}`, c: BRANCHES[t.branch === 'end' ? f.branch : t.branch].color });
       }
     }
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const starsSvg = Array.from({ length: 46 }, () => `<circle cx="${(rnd() * W).toFixed(0)}" cy="${(rnd() * 330).toFixed(0)}" r="${(0.5 + rnd() * 1.1).toFixed(1)}" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`).join('');
+    const starsSvg = Array.from({ length: 46 }, () => `<circle cx="${(rnd() * W).toFixed(0)}" cy="${(rnd() * (land ? 200 : 330)).toFixed(0)}" r="${(0.5 + rnd() * 1.1).toFixed(1)}" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`).join('');
     const pine = (x, y, k) => `<path d="M${x} ${y - 24 * k}l${9 * k} ${16 * k}h${-4 * k}l${7 * k} ${12 * k}h${-24 * k}l${7 * k} ${-12 * k}h${-4 * k}z"/>`;
     const pines = [[18, 690, 1], [104, 700, 0.8], [256, 702, 0.8], [342, 688, 1], [96, 772, 1.2], [264, 776, 1.2], [26, 786, 1.5], [334, 786, 1.5], [92, 560, 0.6], [270, 556, 0.6], [180, 548, 0.55], [180, 432, 0.45]].map((p) => pine(...p)).join('');
     const summary = Object.keys(BRANCHES).map((b) => { const n = Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b).reduce((x, k) => x + talent(k), 0); return `<span style="--c:${BRANCHES[b].color}">${BRANCHES[b].name}<b class="num">${n}</b></span>`; }).join('');
@@ -329,17 +332,22 @@ const METHODS = {
           <defs><linearGradient id="tm1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9f3ff"/><stop offset=".16" stop-color="#9dbbe6"/><stop offset=".5" stop-color="#3f5f9e"/><stop offset="1" stop-color="#1c2f5e"/></linearGradient>
           <linearGradient id="tm2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b7ab8"/><stop offset="1" stop-color="#1a2c58"/></linearGradient>
           <radialGradient id="tmoon"><stop offset="0" stop-color="#fff8dc"/><stop offset=".5" stop-color="#fff1b8" stop-opacity=".5"/><stop offset="1" stop-color="#fff1b8" stop-opacity="0"/></radialGradient></defs>
-          <g fill="#fff">${starsSvg}</g><circle cx="304" cy="62" r="58" fill="url(#tmoon)" opacity=".5"/><circle cx="304" cy="62" r="19" fill="#fff6d6"/>
+          ${land ? `<g fill="#fff">${starsSvg}</g><circle cx="640" cy="54" r="62" fill="url(#tmoon)" opacity=".5"/><circle cx="640" cy="54" r="20" fill="#fff6d6"/>
+          <path d="M-400 250 L60 120 L130 190 L230 90 L330 180 L430 110 L540 210 L640 150 L1200 250 V700 H-400Z" fill="url(#tm2)" opacity=".55"/>
+          <path d="M-400 210 L18 96 L52 66 L84 112 L120 100 L210 168 L300 160 L420 226 L540 238 L660 286 L1200 300 V700 H-400Z" fill="url(#tm1)" opacity=".9"/>
+          <path d="M52 66 L84 112 L70 106 L58 122 L46 104 L30 116 L18 96Z" fill="#fff"/>
+          <path d="M-400 330 C120 306 240 342 380 324 S620 316 1200 336 V700 H-400Z" fill="#22386c" opacity=".8"/>
+          <g fill="#14284f">${[[330, 340, 0.8], [420, 350, 1], [520, 346, 0.8], [600, 356, 1.1], [690, 350, 1], [730, 358, 1.3], [250, 352, 0.7]].map((q) => pine(...q)).join('')}</g>` : `<g fill="#fff">${starsSvg}</g><circle cx="304" cy="62" r="58" fill="url(#tmoon)" opacity=".5"/><circle cx="304" cy="62" r="19" fill="#fff6d6"/>
           <path d="M-20 420 L60 250 L120 330 L200 210 L270 320 L330 240 L400 400 V800 H-20Z" fill="url(#tm2)" opacity=".55"/>
           <path d="M180 44 L238 150 L262 138 L330 300 L420 560 V800 H-60 V560 L30 300 L96 142 L122 156Z" fill="url(#tm1)"/>
           <path d="M180 44 L212 103 L196 118 L186 104 L174 124 L160 106 L148 112Z" fill="#fff"/>
           <path d="M-20 660 C70 630 130 690 180 668 S300 640 380 672 V800 H-20Z" fill="#22386c" opacity=".8"/>
-          <g fill="#14284f">${pines}</g>
+          <g fill="#14284f">${pines}</g>`}
           <g class="tl-links" fill="none" stroke-linecap="round">${links.map((l, i) => `<g data-l="${i}"><path class="a" d="${l.d}" stroke="${l.c}"/><path class="b" d="${l.d}"/></g>`).join('')}</g>
           <g id="tl-ski"></g>
         </svg>
-        ${Object.entries(BRANCHES).map(([k, b], i) => `<span class="tl-br" style="--c:${b.color};left:${[51, 134, 226, 309][i] / W * 100}%;top:${[178, 190, 190, 178][i] / H * 100}%">${b.name}</span>`).join('')}
-        ${Object.entries(TALENTS).map(([id, t]) => `<button class="tn ${t.branch}" data-t="${id}" style="left:${(t.x / W) * 100}%;top:${(t.y / H) * 100}%;--c:${BRANCHES[t.branch]?.color || '#ffd93a'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="p" cx="32" cy="32" r="28" pathLength="100"/></svg><i>${t.icon}</i><em class="num"></em><u class="num"></u></button>`).join('')}
+        ${Object.entries(BRANCHES).map(([k, b], i) => `<span class="tl-br" style="--c:${b.color};left:${(land ? [112, 122, 122, 112][i] : [51, 134, 226, 309][i]) / W * 100}%;top:${(land ? [51, 134, 226, 309][i] : [178, 190, 190, 178][i]) / H * 100}%">${b.name}</span>`).join('')}
+        ${Object.entries(TALENTS).map(([id, t]) => `<button class="tn ${t.branch}" data-t="${id}" style="left:${(X(t) / W) * 100}%;top:${(Y(t) / H) * 100}%;--c:${BRANCHES[t.branch]?.color || '#ffd93a'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="p" cx="32" cy="32" r="28" pathLength="100"/></svg><i>${t.icon}</i><em class="num"></em><u class="num"></u></button>`).join('')}
       </div></div>
       <footer class="tl-foot"><div class="tl-head"><span class="ico"></span><span class="txt"><b></b><p class="why"></p></span><button class="gbtn green num"></button></div><div class="tl-steps"></div><p class="tl-gain num"></p></footer>`, 'talents');
     const tree = this.sheet.querySelector('.tree'), foot = this.sheet.querySelector('.tl-foot');
@@ -414,7 +422,7 @@ const METHODS = {
     paint();
     // on arrive sur le talent à prendre
     const sel = tree.querySelector('.sel'), body = this.sheet.querySelector('.body');
-    if (sel && !this._backing) requestAnimationFrame(() => { body.scrollTop = Math.max(0, sel.offsetTop - body.clientHeight * 0.45); });
+    if (sel && !this._backing) requestAnimationFrame(() => { body.scrollTop = this.land ? 0 : Math.max(0, sel.offsetTop - body.clientHeight * 0.45); });
   },
   _lvlBadge() { this.$('h-lvl')?.classList.toggle('pts', meta.points > 0); },
 
