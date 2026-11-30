@@ -68,7 +68,7 @@ export function applyImport(game, d) {
   for (const id in d.s) storeSave(saveKey(id), JSON.stringify({ ...d.s[id], savedAt: now, sid: '' }));
   Object.assign(meta, d.m);
   storeSave(META_KEY, JSON.stringify(meta));
-  location.reload();
+  location.replace(location.pathname);
 }
 
 export function restoreBackup(game, b) {

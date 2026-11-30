@@ -15,6 +15,7 @@ import { GroundPath } from './world/paths.js';
 import { PlotEntity } from './world/world.js';
 import { placeError } from './place.js';
 import { backup, backups } from './saves.js';
+import { limitOf, goldGate, copyWeight, refreshCombos, COMBOS } from './advisor.js';
 
 const OPT0 = {};
 const MAX_VISITORS = 340;
@@ -59,6 +60,8 @@ export class Game {
     this.sid = Math.random().toString(36).slice(2); // cet onglet
     this.lastSeen = 0;
     this.handlers = {};
+    this.comboMul = {};
+    this.comboStars = {};
     this.facilities = {};
     this.reserved = {};
     this.state = freshState();
@@ -174,6 +177,8 @@ export class Game {
     for (const k in S.opt) this.applyOpt(...k.split(':'));
     this._applyTalents();
     S.quests ||= newQuests(this);
+    refreshCombos(this);
+    this._applyTalents();
     if (!this.hadSave) return;
     this.awayGains((Date.now() - S.savedAt) / 1000);
     // repeuple la station si on revient en pleine journée
@@ -401,8 +406,12 @@ export class Game {
 
   refreshMarkers() {
     for (const p of PLOTS) {
+      const e = this.world.plots[p.id];
       const free = !this.state.plots[p.id] && this.reqOk(BUILDINGS[p.type].req);
-      this.world.plots[p.id].showMarker(free && (!!p.mountain || !placeError(this, p.type, p.x, p.z, this.world.plots[p.id].rot, p.id)));
+      // emplacement prévu mais déjà occupé par un autre bâtiment
+      e.blocked = !this.state.plots[p.id] && !p.mountain && !!placeError(this, p.type, p.x, p.z, e.rot, p.id);
+      if (e.blocked) e.showGhost(false);
+      e.showMarker(free && !e.blocked);
     }
   }
 
@@ -422,11 +431,14 @@ export class Game {
     return b;
   }
   typeInfo(type) {
-    const d = BUILDINGS[type], n = this.idsOf(type).length;
+    const d = BUILDINGS[type], n = this.idsOf(type).length, L = limitOf(this, type);
     const lot = PLOTS.find((p) => p.type === type && !p.mountain && !this.state.plots[p.id] && !p.custom);
     const mul = d.kind === 'deco' ? 1 + 0.06 * n : 1 + 0.5 * n;
-    return { type, def: d, name: d.name, icon: d.icon, desc: d.desc, count: n, mul, cost: Math.round((d.cost || (n ? d.upgrade[0] * 2.5 : 0)) * mul * this.disc()), reqOk: this.reqOk(d.req), req: d.req, lot: lot || null };
+    return { type, def: d, name: d.name, icon: d.icon, desc: d.desc, count: n, mul, cost: Math.round((d.cost || (n ? d.upgrade[0] * 2.5 : 0)) * mul * this.disc()), reqOk: this.reqOk(d.req), req: d.req, lot: lot || null, limit: L, full: n >= L.n };
   }
+  mountainPlots(type) { return PLOTS.filter((p) => p.type === type && p.mountain).map((p) => p.id); }
+  /** mémorise les derniers achats, pour varier les conseils */
+  _note(key) { const r = (this.state.recent ||= []); r.push(key); if (r.length > 6) r.shift(); }
   _addPlot(p) {
     const q = { ...p, custom: true, face: 1 };
     PLOTS.push(q);
@@ -435,7 +447,9 @@ export class Game {
   }
   buyPlaced(type, x, z, rot) {
     const S = this.state, W = this.world, i = this.typeInfo(type);
+    if (i.full) { this.emit('sfx', 'error'); this.toast(`Limite atteinte : ${i.limit.n} ${i.name}${i.limit.next ? ' · prochain : ' + i.limit.next : ''}`, '🚧', 'bad'); return null; }
     if (!i.reqOk || S.money < i.cost || placeError(this, type, x, z, rot)) { this.emit('sfx', 'error'); return null; }
+    this._note(type);
     this._spend(i.cost);
     W.prepare(type, x, z, rot);
     let id;
@@ -605,7 +619,7 @@ export class Game {
     const o = this.opt(kind, id), W = this.world;
     if (kind === 'lift' && W.lifts[id]) {
       W.lifts[id].closed = !!o.closed;
-      W.lifts[id].speedMul = [0.75, 1, 1.3][(o.mode || 0) + 1] * (1 + 0.04 * talent('mecano'));
+      W.lifts[id].speedMul = [0.75, 1, 1.3][(o.mode || 0) + 1] * (1 + 0.04 * talent('mecano')) * (1 + (this.comboMul.lift || 0));
     } else if (kind === 'slope' && W.slopes[id]) Object.assign(W.slopes[id], { closed: !!o.closed, groom: o.groom || 0, access: o.access || 0 });
     else if (this.facilities[id]) Object.assign(this.facilities[id], { closed: !!o.closed, priceMul: o.price || 1 });
   }
@@ -720,14 +734,17 @@ export class Game {
   builtSlopes() { return Object.values(this.world.slopes).filter((s) => s.built); }
   buildingAppeal() {
     let a = 0;
-    for (const id in this.state.plots) if (!this.opt('plot', id).closed) a += gx(this.world.plots[id].def.appeal, this.state.plots[id]);
+    // le deuxième exemplaire identique attire moins que le premier
+    const by = {};
+    for (const id in this.state.plots) if (!this.opt('plot', id).closed) (by[this.world.plots[id].type] ||= []).push(gx(this.world.plots[id].def.appeal, this.state.plots[id]));
+    for (const t in by) by[t].sort((x, y) => y - x).forEach((x, k) => { a += x * copyWeight(k); });
     return a;
   }
   appeal() {
     let a = this.buildingAppeal() + this.ownedMassifs().reduce((n, m) => n + m.appeal, 0) + Object.keys(this.state.districts).reduce((n, id) => n + DISTRICTS[id].appeal, 0);
     for (const id in this.state.lifts) if (!this.opt('lift', id).closed) a += gx(LIFTS[id].appeal, this.state.lifts[id]);
     for (const id in this.state.slopes) if (!this.opt('slope', id).closed) a += (SLOPES[id].appealV ?? DIFF[SLOPES[id].diff].appeal) * slopeQ(this.state.slopes[id]);
-    return a;
+    return a * (1 + (this.comboMul.appeal || 0));
   }
   fairPrice() { return (6 + 3.2 * Math.sqrt(this.appeal())) * (0.85 + this.state.rating * 0.055) * ECON.mult; }
   beds(id) {
@@ -749,7 +766,7 @@ export class Game {
     const price = clamp(Math.pow(this.fairPrice() / Math.max(1, S.ticketPrice), 1.4), 0.12, 1.35);
     const tour = this.idsOf('office').reduce((a, id) => a + 0.04 * Math.min(10, S.plots[id]), 0);
     const pub = (1 + Math.min(1, tour)) * (S.camp ? CAMPAIGNS[S.camp.id].mul : 1) * (1 + 0.05 * talent('renom'));
-    return pub * (0.1 + this.appeal() * 0.0055) * (0.4 + 0.22 * S.rating) * price * WEATHERS[S.weather].arrivals * (S.powder ? 1.2 : 1) * tod;
+    return pub * (1 + (this.comboMul.arrivals || 0)) * (0.1 + this.appeal() * 0.0055) * (0.4 + 0.22 * S.rating) * price * WEATHERS[S.weather].arrivals * (S.powder ? 1.2 : 1) * tod;
   }
   upkeep() {
     let u = 0;
@@ -828,6 +845,7 @@ export class Game {
     if (S.money < i.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.cost - S.money)}`, '💰', 'bad'); return false; }
     this._spend(i.cost);
     const W = this.world;
+    this._note(kind === 'plot' ? W.plots[id].type : kind + id);
     if (kind === 'plot') {
       S.plots[id] = 1;
       W.plots[id].setLevel(1, false);
@@ -865,10 +883,13 @@ export class Game {
     const i = this.info(kind, id);
     const S = this.state;
     if (!i.level || i.upCost == null) return false;
+    const gate = goldGate(this, i.level);
+    if (gate) { this.emit('sfx', 'error'); this.toast(`Niveau d’or : station niveau ${gate} nécessaire`, '🔒', 'bad'); return false; }
     if (S.money < i.upCost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.upCost - S.money)}`, '💰', 'bad'); return false; }
     this._spend(i.upCost);
     const L = i.level + 1;
     const W = this.world;
+    this._note(kind === 'plot' ? W.plots[id].type : kind + id);
     if (kind === 'plot') {
       S.plots[id] = L;
       W.plots[id].setLevel(L, false);
@@ -917,6 +938,12 @@ export class Game {
       const plus = (id, k) => { const n = amount * k * talent(id); this._tg(id, n); return n; };
       if (cat === 'restauration') amount += plus('chef', 0.06);
       else if (cat === 'hebergement') amount += plus('hote', 0.06);
+      const cm = this.comboMul[cat] || 0;
+      if (cm) {
+        const T = (S.sg ||= {});
+        for (const c of COMBOS) if (c.cats.includes(cat) && this.comboStars[c.id]) T[c.id] = (T[c.id] || 0) + amount * (c.pct / 100) * this.comboStars[c.id];
+        amount *= 1 + cm;
+      }
       amount += plus('nego', 0.04);
       amount += plus('legende', 0.2);
       if (cat === 'forfaits') { const r = talent('renom'); this._tg('renom', amount * (0.05 * r) / (1 + 0.05 * r)); }
@@ -1046,6 +1073,10 @@ export class Game {
     Object.assign((meta.stats[ECON.id] ||= {}), { profit, level: S.level, rating: +S.rating.toFixed(2), day: S.day, at: Date.now() });
     this.starCount();
     saveMeta();
+    S.lastComplaints = { ...S.today.complaints };
+    S.lastRefused = S.today.refused;
+    (S.catHist ||= []).push({ ...S.today.revenue });
+    if (S.catHist.length > 3) S.catHist.shift();
     if (S.camp && --S.camp.days <= 0) { S.camp = null; this.toast('La campagne de pub est terminée', '📣'); }
     const top = Object.entries(S.today.complaints).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => ({ text: COMPLAINTS[k][0], tip: COMPLAINTS[k][1], n }));
     const praise = sat > 78 ? 'Une station de rêve, on revient l’an prochain !' : sat > 64 ? 'Très bonne journée sur les pistes.' : sat > 50 ? 'Sympa, mais il manque encore des choses.' : 'Bof… on s’attendait à mieux.';
@@ -1115,6 +1146,7 @@ export class Game {
     this._objT += realDt;
     if (this._objT > 1) {
       this._objT = 0;
+      if (refreshCombos(this)) this._applyTalents();
       this.checkObjectives();
       this.checkQuests();
       const pa = this.passive();

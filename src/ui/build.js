@@ -1,7 +1,8 @@
 // Menu Construire : catalogue avec quantités, accès direct à ce qu'on possède, améliorations rapides.
-import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, CATS, DIFF, lv } from '../config.js';
+import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, CATS, DIFF, ECON, lv } from '../config.js';
 import { fmtMoney, fmtShort } from '../util.js';
 import { sfx } from '../audio.js';
+import { COMBOS, CAT_LABEL, starsOf, stepFor, comboGain, combosFor, advise, goldGate } from '../advisor.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const CAT_ICON = { all: '✨', service: '🎟️', food: '🍽️', lodging: '🛏️', fun: '🎳', deco: '⛲' };
@@ -116,6 +117,216 @@ const METHODS = {
     if (!body.querySelector('.bcard')) body.insertAdjacentHTML('beforeend', '<p class="desc center">Rien ici pour l’instant.</p>');
   },
 
+  // ────────── conseils et combos ──────────
+  /** ouvre l'endroit concerné ; c'est le joueur qui décide et qui achète */
+  _show(act) {
+    const g = this.g;
+    sfx('click');
+    const spot = (find) => {
+      const e = [...this.sheet.querySelectorAll('.bcard, .card')].find(find);
+      if (!e) return;
+      this.sheet.querySelector('.body').scrollTop = Math.max(0, e.offsetTop - 150);
+      e.classList.add('flash1');
+    };
+    if (act.t === 'place') {
+      this.tab = 'village';
+      this.bview = 'new';
+      this.bcat = BUILDINGS[act.type].cat;
+      this.openBuild();
+      spot((e) => e.dataset.type === act.type);
+    } else if (act.t === 'sel') this.select(act.kind, act.id);
+    else if (act.t === 'slope' || act.t === 'lift') { this.tab = act.t; this.bview = 'new'; this.openBuild(); spot((e) => e.classList.contains('hero')); } else if (act.t === 'massif') this.selectMassif(act.id);
+    else if (act.t === 'district') { this.tab = 'massif'; this.openBuild(); spot((e) => e.textContent.includes(g.districtInfo(act.id).def.name)); } else if (act.t === 'tab') { this.tab = act.tab; this.openBuild(); } else if (act.t === 'price') this.select('plot', g.idsOf('billetterie')[0]);
+    else if (act.t === 'talents') this.openTalents();
+    else if (act.t === 'stats') this.openStats();
+    else if (act.t === 'map') this.openMap();
+  },
+
+  openAdvice(at = 'todo') {
+    this._nav('advice', () => this.openAdvice(this.atab));
+    this.sel = null;
+    this.atab = at;
+    this._open(`<header><span class="ico">💡</span><h2>Conseils</h2><b class="pill num" data-money>${fmtMoney(this.g.state.money)}</b><button class="close" aria-label="Fermer">✕</button></header>
+      <div class="bsub"><div class="seg big2"><button data-a="todo">💡 Idées</button><button data-a="combo">🔗 Combos<b class="num"></b></button></div></div><div class="body"></div>`, 'advice');
+    this.sheet.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.atab = b.dataset.a; this._fillAdvice(); }));
+    this._fillAdvice();
+  },
+
+  _fillAdvice() {
+    const g = this.g, S = g.state;
+    const body = this.sheet.querySelector('.body');
+    body.innerHTML = '';
+    const n = COMBOS.reduce((a, c) => a + (g.comboStars[c.id] || 0), 0);
+    this.sheet.querySelectorAll('[data-a]').forEach((b) => b.classList.toggle('on', b.dataset.a === this.atab));
+    this.sheet.querySelector('[data-a=combo] b').textContent = `${n} ★`;
+    if (this.atab === 'combo') { this._fillCombos(body); return; }
+    const list = advise(g);
+    body.insertAdjacentHTML('beforeend', '<p class="desc">Des idées pour progresser. C’est toi qui décides !</p>');
+    list.forEach((o, k) => {
+      const c = document.createElement('button');
+      c.className = 'bcard adv' + (o.ok ? '' : ' poor');
+      c.innerHTML = `<span class="ico">${o.icon}<em class="num">${k + 1}</em></span><span class="txt"><b>${esc(o.title)}</b><p>${esc(o.why)}</p>${o.gain ? `<span class="tags num"><span class="tag">📈 ${esc(o.gain)}</span></span>` : ''}</span><span class="see num">${o.cost ? `<b data-cost="${o.cost}">${fmtShort(o.cost)}</b>` : ''}<small>Voir ›</small></span>${o.ok ? '' : `<span class="prog num"><i><i style="width:${Math.min(100, (S.money / o.cost) * 100)}%"></i></i><b>${Math.floor((S.money / o.cost) * 100)} %</b><small>il manque ${fmtShort(o.cost - S.money)}</small></span>`}`;
+      c.addEventListener('click', () => this._show(o.act));
+      body.append(c);
+    });
+    if (!list.length) body.insertAdjacentHTML('beforeend', '<p class="desc center">Tout va bien ! Continue à gagner de l’argent.</p>');
+    let last = -1, t0 = Date.now();
+    const sig = () => advise(g).map((o) => o.key + o.ok).join();
+    const cur = sig();
+    this.live = () => {
+      const m = S.money;
+      if (Math.abs(m - last) >= 1) { last = m; body.querySelectorAll('[data-cost]').forEach((x) => x.classList.toggle('no', +x.dataset.cost > m)); }
+      // les idées se mettent à jour toutes seules, sans bouger sous le doigt
+      if (Date.now() - t0 > 6000) { t0 = Date.now(); if (body.scrollTop < 40 && sig() !== cur) this._fillAdvice(); }
+    };
+    this.live();
+  },
+
+  _fillCombos(body) {
+    const g = this.g, S = g.state;
+    const act = Object.entries(g.comboMul).filter(([, v]) => v > 0);
+    const tot = Object.values(S.sg || {}).reduce((a, x) => a + x, 0);
+    body.insertAdjacentHTML('beforeend', `<div class="cmb-sum num">${act.length ? act.map(([k, v]) => `<span>${CAT_LABEL[k]} <b>+${Math.round(v * 100)} %</b></span>`).join('') : '<span>Associe les bons éléments pour gagner des bonus permanents</span>'}${tot >= 1 ? `<u>💰 ${fmtMoney(tot)} gagnés grâce aux combos</u>` : ''}</div>`);
+    const order = [...COMBOS].map((c) => {
+      const st = g.comboStars[c.id] ?? starsOf(g, c);
+      const need = Math.min(2, st);
+      const k = c.parts.reduce((a, p) => a + Math.min(1, p.val(g) / p.need[need]), 0) / c.parts.length;
+      return { c, st, k: st >= 3 ? -1 : k };
+    }).sort((a, b) => b.k - a.k || b.st - a.st);
+    for (const { c, st } of order) {
+      const e = document.createElement('div');
+      e.className = 'bcard combo' + (st ? ' on' : '') + (st >= 3 ? ' max' : '');
+      e.dataset.combo = c.id;
+      const lvlN = Math.min(2, st);
+      const eur = comboGain(g, c);
+      const parts = c.parts.map((p, k) => {
+        const v = p.val(g), need = p.need[lvlN], ok = v >= need, stp = ok || st >= 3 ? null : stepFor(g, p);
+        return `<div class="part${ok ? ' ok' : ''}"><span>${p.icon}</span><div><b>${esc(p.label)}</b><i><i style="width:${Math.min(100, (v / need) * 100)}%"></i></i></div><em class="num">${Math.min(v, need)} / ${need}</em>${stp ? `<button class="num" data-p="${k}"><span>${esc(stp.label.length > 20 ? stp.label.slice(0, 19) + '…' : stp.label)}</span>${stp.cost && stp.cost < Infinity ? `<small data-cost="${stp.cost}">${fmtShort(stp.cost)}</small>` : stp.hint ? `<small>${esc(stp.hint)}</small>` : ''}</button>` : ok ? '<u>✔</u>' : ''}</div>`;
+      }).join('');
+      e.innerHTML = `<span class="ico">${c.icon}</span><span class="txt"><b>${esc(c.name)} <span class="stars">${'★'.repeat(st)}<i>${'★'.repeat(3 - st)}</i></span></b><p>${st ? `<strong>+${c.pct * st} % ${c.cats.map((x) => CAT_LABEL[x]).join(' et ')}</strong>${S.sg?.[c.id] >= 1 ? ` · ${fmtShort(S.sg[c.id])} gagnés` : ''}` : esc(c.tip)}</p>${st < 3 ? `<span class="tags num"><span class="tag">${'★'.repeat(st + 1)} : +${c.pct * (st + 1)} % ${c.cats.map((x) => CAT_LABEL[x]).join(' et ')}${eur >= 2 ? ` ≈ +${fmtShort(eur)} / jour` : ''}</span></span>` : '<span class="tags"><span class="tag">🏆 Combo au maximum</span></span>'}</span>${st < 3 ? `<div class="parts">${parts}</div>` : ''}`;
+      e.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { const stp = stepFor(g, c.parts[+b.dataset.p]); if (stp) this._show(stp.act); }));
+      body.append(e);
+    }
+    let last = -1;
+    this.live = () => { const m = S.money; if (Math.abs(m - last) < 1) return; last = m; body.querySelectorAll('[data-cost]').forEach((x) => x.classList.toggle('no', +x.dataset.cost > m)); };
+    this.live();
+  },
+
+  // ────────── fiche d'un élément : actions en haut, détails en bas ──────────
+  select(kind, id, stay = false) {
+    if (kind === 'massif') { this.selectMassif(id); return; }
+    this._nav(kind + ':' + id, () => this.select(kind, id));
+    const g = this.g, W = g.world, S = g.state;
+    const i = g.info(kind, id);
+    this.sel = { kind, id };
+    const d = i.def;
+    const lvlHtml = i.level > 5 ? `<em class="goldlvl num">★ Niveau d’or ${i.level - 5}</em>` : [1, 2, 3, 4, 5].map((k) => `<i class="${k <= i.level ? 'on' : ''}"></i>`).join('');
+    let h = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}${i.level ? `<div class="lvl" role="img" aria-label="Niveau ${i.level}">${lvlHtml}</div>` : ''}</h2><b class="pill num" data-money>${fmtMoney(S.money)}</b><button class="close" aria-label="Fermer">✕</button></header><div class="body fiche">`;
+    const type = kind === 'plot' ? W.plots[id].type : null;
+    const isDeco = d.kind === 'deco';
+    const free = kind === 'plot' && !W.plots[id].plot.mountain;
+    const links = kind === 'plot' ? COMBOS.filter((c) => c.parts.some((p) => p.kind === 'b' && p.types.includes(type))) : [];
+    if (!i.level) {
+      const rows = [];
+      if (kind === 'lift') {
+        const x = W.lifts[id];
+        rows.push(['Débit', `${Math.round(x.throughput(1))} skieurs/min`], ['Longueur', `${Math.round(x.up.length * 6)} m`], ['Dénivelé', `${Math.round((x.top.y - x.base.y) * 5)} m`], ['Pistes desservies', d.slopes.map((s) => SLOPES[s].name).join(', ')]);
+      }
+      if (d.slots) rows.push(['Places', lv(d.slots, 1)]);
+      if (d.capacity) rows.push([d.kind === 'lodging' ? 'Lits' : 'Visiteurs en plus', '+' + lv(d.capacity, 1)]);
+      if (d.price) rows.push(['Prix', fmtMoney(lv(d.price, 1))]);
+      rows.push(['Attractivité', '+' + (kind === 'slope' ? d.appealV ?? DIFF[d.diff].appeal : lv(d.appeal, 1))], ['Entretien / jour', fmtMoney(kind === 'slope' ? 8 * ECON.mult : lv(d.upkeep, 1))]);
+      const blocked = kind === 'plot' && W.plots[id].blocked;
+      h += i.reqOk && blocked ? `<button class="big num${S.money >= g.typeInfo(type).cost ? '' : ' no'}" id="s-place">📍 Choisir l’endroit · ${fmtMoney(g.typeInfo(type).cost)}</button>` : i.reqOk ? `<button class="big num" id="s-buy"></button>${free ? '<div class="acts"><button id="s-place"><i>📍</i>Choisir un autre endroit</button></div>' : ''}` : `<button class="big no">🔒 Nécessite : ${esc(LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '')}</button>`;
+      h += `<p class="desc top">${esc(i.desc)}</p>${this._links(links)}<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+    } else {
+      h += '<div class="grid num" id="s-live"></div>';
+      if (kind === 'plot' && d.kind === 'ticket') h += '<div class="stepper"><button id="p-" aria-label="Baisser le prix">−</button><div class="v num"><b id="p-v"></b><small id="p-h"></small></div><button id="p+" aria-label="Augmenter le prix">+</button></div>';
+      const gate = i.upCost != null ? goldGate(g, i.level) : 0;
+      if (i.upCost != null) h += gate ? `<button class="big no">🔒 Niveau d’or : station niveau ${gate}</button>` : `<button class="big num up2" id="s-up"><span></span><small>${g.upgradeLines(kind, id).slice(0, 3).map(([a, b, c]) => `${a} ${esc(b)} → <b>${esc(c)}</b>`).join(' · ')}</small></button>`;
+      else if (!isDeco) h += '<button class="big alt">🏆 Niveau maximum</button>';
+      // actions rapides
+      const opts = isDeco ? [] : this._options(kind, id);
+      const st = opts.find((o) => o.k === 'closed');
+      const why = g.sellBlock(kind, id);
+      const A = [];
+      if (kind === 'slope') A.push('<button id="s-ski" class="hi"><i>🎮</i>Skier</button>');
+      if (kind === 'lift') A.push('<button id="s-draw" class="hi"><i>✏️</i>Tracer</button>');
+      if (st) A.push('<button id="s-state"></button>');
+      if (free) A.push('<button id="s-move"><i>📍</i>Déplacer</button>');
+      A.push(why ? `<button id="s-nosell" class="off"><i>🔒</i>Vendre</button>` : `<button id="s-del" class="sell"><i>💸</i>Vendre<small class="num">+${fmtShort(g.sellValue(kind, id))}</small></button>`);
+      h += `<div class="acts">${A.join('')}</div>`;
+      const seg = opts.filter((o) => o.k !== 'closed');
+      h += seg.map((o) => `<div class="optrow"><span>${o.label}<small></small></span><div class="seg" data-k="${o.k}">${o.v.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div></div>`).join('');
+      if (kind === 'slope' && this.hazards?.exposed(W.slopes[id])) h += '<div class="optrow"><span>❄️ Risque d’avalanche <b class="num" id="f-risk"></b></span><i class="meter wide risk"><i id="f-riskm"></i></i><button class="big warn" id="f-purge"></button></div>';
+      // détails
+      h += this._links(links);
+      h += `<div class="sec">📊 Rendement</div><div id="f-chart"></div><div class="box" id="f-yield"></div>`;
+      if (i.upCost != null) h += `<div class="sec">⬆️ ${i.level >= 5 ? `Niveau d’or ${i.level - 4}` : `Niveau ${i.level + 1}`}</div><div class="box">${g.upgradeLines(kind, id).map(([a, b, c]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)} <span class="up">→ ${esc(c)}</span></b></div>`).join('')}${this._payback(kind, id, i)}</div>`;
+      h += `<div class="sec">ℹ️ À propos</div><p class="desc">${esc(i.desc)}</p>`;
+    }
+    this._open(h + '</div>', 'info');
+    const q = (x) => this.sheet.querySelector(x);
+    const on = (x, fn) => q(x)?.addEventListener('click', () => { sfx('click'); fn(); });
+    if (!i.level) {
+      if (kind === 'slope') W.slopes[id].showGhost(true);
+      if (kind === 'lift') { W.lifts[id].showGhost(true); for (const s of LIFTS[id].slopes) if (SLOPES[s].bundled) W.slopes[s].showGhost(true); }
+      if (kind === 'plot') W.plots[id].showGhost(true);
+    }
+    const buy = q('#s-buy'), up = q('#s-up'), del = q('#s-del'), state = q('#s-state');
+    buy?.addEventListener('click', () => g.buy(kind, id));
+    up?.addEventListener('click', () => g.upgrade(kind, id));
+    on('#s-ski', () => this.ski.start(id));
+    on('#s-draw', () => this.draw.startSlope(id));
+    on('#s-move', () => this.place.start(type, id));
+    on('#s-place', () => { const e = W.plots[id]; this.place.start(e.type, null, { x: e.pos.x, z: e.pos.z, rot: e.rot }); });
+    on('#s-nosell', () => this.toast(g.sellBlock(kind, id) || 'Vente impossible', '🔒', 'bad'));
+    del?.addEventListener('click', () => {
+      if (!del.dataset.ok) { sfx('click'); del.dataset.ok = 1; del.classList.add('sure'); del.innerHTML = `<i>⚠️</i>Confirmer<small class="num">+${fmtShort(g.sellValue(kind, id))}</small>`; return; }
+      if (g.sell(kind, id)) this.goBack();
+    });
+    const paintState = () => { const c = !!g.opt(kind, id).closed; state.className = c ? 'closed' : 'open'; state.innerHTML = `<i>${c ? '🔴' : '🟢'}</i>${c ? 'Fermé' : 'Ouvert'}`; };
+    if (state) { paintState(); state.addEventListener('click', () => { sfx('click'); g.setOpt(kind, id, 'closed', g.opt(kind, id).closed ? 0 : 1); paintState(); this.live?.(); }); }
+    this._bindLinks();
+    const fiche = i.level && !isDeco ? this._bindFiche(kind, id) : null;
+    const pm = q('#p-');
+    if (pm) {
+      const step = (k) => { sfx('click'); g.setTicketPrice(S.ticketPrice + k * Math.max(1, Math.round(g.fairPrice() / 60))); this.live(); };
+      this._hold(pm, () => step(-1));
+      this._hold(q('#p\\+'), () => step(1));
+    }
+    this.live = () => {
+      fiche?.();
+      if (buy) { buy.className = 'big num' + (S.money >= i.cost ? '' : ' no'); buy.textContent = i.cost ? `Construire · ${fmtMoney(i.cost)}` : 'Ouvrir gratuitement'; }
+      if (up) { up.classList.toggle('no', S.money < i.upCost); up.firstElementChild.textContent = S.money >= i.upCost ? `⬆️ Améliorer · ${fmtMoney(i.upCost)}` : `Améliorer · ${fmtMoney(i.upCost)} (manque ${fmtShort(i.upCost - S.money)})`; }
+      const live = q('#s-live');
+      if (live) live.innerHTML = this._liveCells(kind, id, i).map(([a, b]) => `<div><b>${b}</b><small>${a}</small></div>`).join('');
+      const pv = q('#p-v');
+      if (pv) {
+        pv.textContent = fmtMoney(S.ticketPrice);
+        const r = S.ticketPrice / g.fairPrice(), x = q('#p-h');
+        x.textContent = r < 0.75 ? 'Très bon marché : la foule arrive' : r < 0.98 ? 'Prix attractif' : r < 1.12 ? 'Prix juste' : r < 1.35 ? 'Un peu cher' : 'Trop cher, on fuit !';
+        x.className = r < 1.12 ? 'good' : r < 1.35 ? 'meh' : 'badc';
+      }
+    };
+    this.live();
+    if (!stay && !(kind === 'plot' && W.plots[id].blocked)) this._focus(kind, id);
+  },
+
+  /** combos dont fait partie un bâtiment */
+  _links(list) {
+    const g = this.g;
+    return list.length ? `<div class="links">${list.map((c) => { const st = g.comboStars[c.id] || 0; return `<button data-combo="${c.id}">${c.icon} ${esc(c.name)} <span class="stars">${'★'.repeat(st)}<i>${'★'.repeat(3 - st)}</i></span></button>`; }).join('')}</div>` : '';
+  },
+  _bindLinks() {
+    this.sheet.querySelectorAll('.links [data-combo]').forEach((b) => b.addEventListener('click', () => {
+      sfx('click');
+      this.openAdvice('combo');
+      const e = this.sheet.querySelector(`.combo[data-combo="${b.dataset.combo}"]`);
+      if (e) { this.sheet.querySelector('.body').scrollTop = Math.max(0, e.offsetTop - 130); e.classList.add('flash1'); }
+    }));
+  },
+
   // ────────── pastilles d'accès ──────────
   _pills(list) {
     return `<div class="own">${list.slice(0, 12).map((x) => `<button data-own="${x.id}" class="num${x.up ? ' up' : ''}">${x.t}${x.s ? `<u>${x.s}</u>` : ''}${x.up ? '<i>⬆️</i>' : ''}</button>`).join('')}${list.length > 12 ? `<span>+${list.length - 12}</span>` : ''}</div>`;
@@ -128,8 +339,11 @@ const METHODS = {
   _fillTown(body) {
     const g = this.g, S = g.state;
     const cats = this.bcat === 'all' ? Object.keys(CATS) : [this.bcat];
+    const hot = new Set(advise(g).filter((o) => o.act.t === 'place').map((o) => o.act.type));
     for (const cat of cats) {
-      const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => b.reqOk - a.reqOk || a.cost - b.cost);
+      // conseillés, puis ce qu'on n'a pas, puis le reste ; ce qui est complet passe en bas
+      const rank = (i) => (!i.reqOk ? 5 : i.full ? 4 : hot.has(i.type) ? 0 : !i.count ? 1 : 2);
+      const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => rank(a) - rank(b) || a.cost - b.cost);
       const have = types.reduce((a, i) => a + i.count, 0);
       body.insertAdjacentHTML('beforeend', `<div class="sec">${CATS[cat]}${have ? `<b class="num">${have}</b>` : ''}</div>`);
       for (const i of types) {
@@ -137,15 +351,19 @@ const METHODS = {
         const ids = g.idsOf(i.type);
         const d = i.def;
         const c = document.createElement('div');
-        c.className = 'bcard' + (i.reqOk ? '' : ' locked') + (i.count ? ' has' : '');
+        c.dataset.type = i.type;
+        c.className = 'bcard' + (i.reqOk ? '' : ' locked') + (i.full ? ' full' : i.count ? ' has' : '') + (hot.has(i.type) ? ' hot' : '');
+        const link = i.reqOk && !i.full ? combosFor(g, i.type)[0] : null;
         const tags = [`💖 +${d.appeal[0]}`, d.capacity && `${d.kind === 'lodging' ? '🛏️' : '🅿️'} ${d.capacity[0]}`, d.slots && `👥 ${d.slots[0]}`, d.price && `💶 ${fmtShort(d.price[0])}`].filter(Boolean);
         c.innerHTML = `<span class="ico">${i.icon}${i.count ? `<em class="num">${i.count}</em>` : ''}</span>
-          <span class="txt"><b>${esc(i.name)}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}</span>` : ''}</span>
-          ${i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : '<span class="price no">🔒</span>'}
+          <span class="txt"><b>${esc(i.name)}${hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
+          ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : '<span class="price no">🔒</span>'}
+          ${i.reqOk ? `<div class="prog num"><i><i style="width:${Math.min(100, (i.count / i.limit.n) * 100)}%"></i></i><b>${i.count} / ${i.limit.n}</b><small>${i.full ? (i.limit.next ? '🔓 +1 avec ' + esc(i.limit.next) : 'Maximum atteint') : i.limit.n < i.limit.max && i.limit.next ? 'jusqu’à ' + i.limit.max : ''}</small></div>` : ''}
           ${ids.length ? this._pills(ids.map((id, k) => { const n = g.info('plot', id), f = g.facilities[id]; return d.kind === 'deco' ? { id, t: `n° ${k + 1}` } : { id, t: lvl(n.level), s: f?.today.revenue ? fmtShort(f.today.revenue) : '', up: n.upCost != null && n.upCost <= S.money }; })) : ''}`;
         this._bindPills(c, 'plot');
         const buy = () => {
           if (!i.reqOk) { sfx('error'); this.toast('Nécessite : ' + need, '🔒', 'bad'); return; }
+          if (i.full) { sfx('error'); this.toast(i.limit.next ? `Un de plus avec ${i.limit.next}` : 'Maximum atteint', '🚧', 'bad'); return; }
           const cost = g.typeInfo(i.type).cost;
           if (S.money < cost) { sfx('error'); this.toast(`Il manque ${fmtMoney(cost - S.money)}`, '💰', 'bad'); return; }
           sfx('click');

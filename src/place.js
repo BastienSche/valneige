@@ -85,7 +85,7 @@ export class PlaceTool {
     if (this.hud.land) this.rig.shiftXTo = 0.2;
     this.rig.follow = null;
     if (e?.group) e.group.visible = false;
-    if (!id && !at) this._nearest();
+    if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
     this._scene();
     this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), window.innerHeight > window.innerWidth ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
     this._ui();

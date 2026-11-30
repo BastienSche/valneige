@@ -7,6 +7,7 @@ import { CAMPAIGNS, questDef } from '../progress.js';
 import { heightAt, slopeAt, normalAt } from '../world/terrain.js';
 import { fmtMoney, fmtShort, clamp } from '../util.js';
 import { sfx } from '../audio.js';
+import { native, standalone } from '../native.js';
 import { estimate, gainText, gained, gainedAll } from '../skills.js';
 import { backups, exportCode, readCode, applyImport, restoreBackup } from '../saves.js';
 
@@ -98,7 +99,7 @@ const METHODS = {
 
   /** petit graphique des 7 derniers jours */
   _mini(h, kind) {
-    if (!h.length) return '<p class="desc">Le premier jour complet s’affichera ici demain.</p>';
+    if (!h.length || !h.some((d) => d.r > 0 || d.n > 0)) return '<p class="desc">Le premier jour complet s’affichera ici demain.</p>';
     const money = h.some((d) => d.r > 0);
     const v = h.map((d) => (money ? d.r : d.n));
     const max = Math.max(...v, 1);
@@ -163,10 +164,8 @@ const METHODS = {
     for (const l of Object.values(W.lifts)) { if (!l.built) continue; const d = Math.hypot(l.top.x - p.x, l.top.z - p.z); if (d < nd) { nd = d; near = l; } }
     const title = village ? 'Le village' : inD ? 'Versant skiable' : 'Nature sauvage';
     this._open(`<header><span class="ico">${village ? '🏘️' : inD ? '⛰️' : '🌲'}</span><h2>${title}<div class="mini">${alt} m d’altitude</div></h2>${CLOSE}</header><div class="body">
-      <div class="box">${kv('Pente', `${deg}°`)}<div class="kv"><span>Niveau</span><b style="color:${DIFF[df].color}">● ${DIFF[df].label}</b></div>${kv('Exposition', dir)}${kv('Neige', `${snow} cm`)}${near ? kv('Sommet le plus proche', `${near.def.name} (${Math.round(nd * 6)} m)`) : ''}</div>
-      ${!inD && !village ? '<p class="desc">Hors de ton domaine. Agrandis la montagne pour construire ici !</p><button class="big orange" id="t-massif">🏔️ Voir les massifs</button>' : ''}
-      ${inD ? `<button class="big alt" id="t-draw">✏️ Tracer une piste</button><button class="big alt" id="t-lift">🚠 Installer une remontée</button>` : ''}
-      ${village ? '<button class="big orange" id="t-build">🏗️ Construire au village</button>' : ''}</div>`, 'info');
+      ${inD ? `<div class="acts"><button id="t-draw"><i>✏️</i>Tracer une piste</button><button id="t-lift"><i>🚠</i>Installer une remontée</button></div>` : ''}${village ? '<button class="big orange" id="t-build">🏗️ Construire au village</button>' : ''}${!inD && !village ? '<button class="big orange" id="t-massif">🏔️ Agrandir la montagne</button><p class="desc">Hors de ton domaine pour l’instant.</p>' : ''}
+      <div class="box">${kv('Pente', `${deg}°`)}<div class="kv"><span>Niveau</span><b style="color:${DIFF[df].color}">● ${DIFF[df].label}</b></div>${kv('Exposition', dir)}${kv('Neige', `${snow} cm`)}${near ? kv('Sommet le plus proche', `${near.def.name} (${Math.round(nd * 6)} m)`) : ''}</div></div>`, 'info');
     this.rig.shiftTo = 0;
     const on = (k, f) => this.sheet.querySelector(k)?.addEventListener('click', () => { sfx('click'); f(); });
     on('#t-massif', () => { this.tab = 'massif'; this.openBuild(); });
@@ -191,14 +190,45 @@ const METHODS = {
     const got = (S.flags.decor ||= {});
     const prize = ['sapin', 'balloon', 'groomer', 'portique'].includes(key) && got[key] !== S.day;
     const gain = Math.round(G.fairPrice() * 2.5);
-    this._open(`<header><span class="ico">${D[0]}</span><h2>${D[1]}</h2>${CLOSE}</header><div class="body"><p class="desc">${D[2]}</p>${rows.length ? `<div class="box">${rows.map(([a, b]) => kv(a, b)).join('')}</div>` : ''}
-      ${prize ? `<button class="big num" id="d-get">🎁 Surprise du jour · +${fmtMoney(gain)}</button>` : ''}${key === 'balloon' ? '<button class="big alt" id="d-pub">📣 Faire de la publicité</button>' : ''}${key === 'front' ? '<button class="big alt" id="d-lift">🚠 Installer une remontée</button>' : ''}</div>`, 'info');
+    this._open(`<header><span class="ico">${D[0]}</span><h2>${D[1]}</h2>${CLOSE}</header><div class="body">${prize ? `<button class="big num" id="d-get">🎁 Surprise du jour · +${fmtMoney(gain)}</button>` : ''}${key === 'balloon' ? '<button class="big alt" id="d-pub">📣 Faire de la publicité</button>' : ''}${key === 'front' ? '<button class="big alt" id="d-lift">🚠 Installer une remontée</button>' : ''}<p class="desc top">${D[2]}</p>${rows.length ? `<div class="box">${rows.map(([a, b]) => kv(a, b)).join('')}</div>` : ''}</div>`, 'info');
     this.sheet.querySelector('#d-get')?.addEventListener('click', () => { got[key] = S.day; G.earn('bonus', gain); sfx('win'); this.closeSheet(); this.banner('+' + fmtMoney(gain), D[1], D[0]); });
     this.sheet.querySelector('#d-pub')?.addEventListener('click', () => { sfx('click'); this.openStats(); });
     this.sheet.querySelector('#d-lift')?.addEventListener('click', () => { sfx('click'); this.draw.startLift(); });
   },
 
   // ────────── transfert et copies de secours ──────────
+  /** QR code : la partie passe du Mac à l'iPhone par le réseau local */
+  async openPhone() {
+    this._nav('phone', () => this.openPhone());
+    this._open(`<header><span class="ico">📱</span><h2>Continuer sur l’iPhone</h2>${CLOSE}</header><div class="body"><div class="qr"><p class="desc center">Préparation…</p></div></div>`, 'info');
+    const box = this.sheet.querySelector('.qr');
+    try {
+      this.g.save();
+      const r = await fetch('/__partie', { method: 'POST', body: await exportCode(this.g) });
+      if (!r.ok) throw 0;
+      const { url, qr } = await r.json();
+      const n = qr.length;
+      box.innerHTML = `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect x="-3" y="-3" width="${n + 6}" height="${n + 6}" fill="#fff"/><path fill="#000" d="${qr.map((row, y) => [...row].map((b, x) => (b === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('')}"/></svg>
+        <ol><li>Mets l’iPhone sur le <b>même Wi-Fi</b> que le Mac (ou le Mac sur le partage de connexion de l’iPhone).</li><li>Scanne avec l’<b>appareil photo</b>.</li><li>Touche « Jouer avec cette partie ».</li><li>Plein écran : <b>Partager → Sur l’écran d’accueil</b>, puis ouvre l’icône : elle te repropose ta partie.</li></ol><p class="desc center">Valable 20 minutes. Laisse le terminal du jeu ouvert.<br><small>${esc(url)}</small></p>`;
+    } catch { box.innerHTML = '<p class="desc center">Le serveur du jeu ne répond pas. Vérifie que « npm run dev » tourne sur ce Mac, ou utilise 📤 Copier.</p>'; }
+  },
+
+  /** ouvert depuis le QR code */
+  async receive() {
+    const asked = new URLSearchParams(location.search).get('partie');
+    const k = asked || (standalone && !native && !this.g.hadSave ? 'recent' : null);
+    if (!k) return;
+    try {
+      const r = await fetch('/__partie?k=' + encodeURIComponent(k));
+      if (!r.ok) throw new Error('Ce QR code a expiré, affiches-en un nouveau.');
+      const d = await readCode(await r.text());
+      const c = d.s[d.m.current] || Object.values(d.s)[0];
+      this._modal(`<h2>📱 Ta partie du Mac</h2><p class="sub">Niveau ${c.level} · Jour ${c.day} · ${fmtMoney(c.money)}</p><button class="big ok">Jouer avec cette partie</button><button class="big alt ok2">Non, garder celle d’ici</button>`);
+      this.modal.querySelector('.ok').addEventListener('click', () => applyImport(this.g, d));
+      this.modal.querySelector('.ok2').addEventListener('click', () => { this.modal.classList.remove('open'); history.replaceState(null, '', location.pathname); });
+    } catch (e) { if (asked) this.toast(e.message || 'Transfert impossible', '📱', 'bad'); }
+  },
+
   async openExport() {
     this._nav('export', () => this.openExport());
     this._open(`<header><span class="ico">📤</span><h2>Copier ma partie</h2>${CLOSE}</header><div class="body"><p class="desc">Ce texte contient toute ta progression : stations, niveau, talents. Colle-le dans Réglages → Coller, sur l’autre appareil.</p><textarea class="code" readonly></textarea><button class="big ok" id="x-c">📋 Copier le texte</button></div>`, 'info');

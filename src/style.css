@@ -559,3 +559,87 @@ body, button, input { font-family: 'Baloo 2', ui-rounded, 'SF Pro Rounded', syst
 .own i { font-style: normal; font-size: 12px; }
 .own span { align-self: center; font-weight: 800; color: var(--ink2); }
 @media (orientation: landscape) and (max-height: 560px) { .tabs.four button { min-height: 40px; } .tabs.four i { display: none; } .cats button { font-size: 15px; } .cats small { font-size: 9.5px; } .seg.big2 button { min-height: 36px; } }
+
+/* ───── conseils, combos, limites ───── */
+.tabs.four { gap: 5px; padding: 2px 10px 8px; }
+.tabs.four button { font-size: 11.5px; }
+.bcard .adv { margin-left: 6px; padding: 1px 7px; border-radius: 8px; background: #ff7a2e; color: #fff; font: 800 10.5px/1.5 'Baloo 2', sans-serif; font-style: normal; white-space: nowrap; }
+.bcard.hot { border-color: #ff9a3c; box-shadow: 0 3px 0 #f0b981; background: linear-gradient(#fffaf2, #fff); }
+.bcard.full { background: #f2f6fb; }
+.bcard.full .ico { filter: grayscale(0.4); }
+.bcard .tag.lk { background: #efe7ff; color: #5a36b3; }
+.prog { flex-basis: 100%; display: flex; align-items: center; gap: 9px; font-size: 12px; }
+.prog > i { flex: 1; height: 10px; border-radius: 6px; background: #dfe7f2; overflow: hidden; border: 1.5px solid #b8c8de; }
+.prog > i > i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #5fa3f2, #2b62c4); }
+.bcard.full .prog > i > i { background: linear-gradient(90deg, #4fd07e, #1f9d57); }
+.bcard.poor .prog > i > i { background: linear-gradient(90deg, #ffd95e, #f09a1a); }
+.prog b { font-size: 13px; }
+.prog small { color: var(--ink2); font-weight: 700; }
+.bcard.adv .ico em { background: linear-gradient(#ffb04a, #f2761b); }
+.bcard.adv:first-of-type, .bcard.adv { border-color: #f0b05a; box-shadow: 0 3px 0 #e8c896; }
+.bcard.adv.poor { opacity: 0.85; border-color: #c9d3e0; box-shadow: 0 3px 0 #d9e1ec; }
+.cmb-sum { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 9px; }
+.cmb-sum span { padding: 3px 9px; border-radius: 10px; background: #e9e0ff; color: #43288f; font-size: 12px; font-weight: 700; }
+.cmb-sum u { flex-basis: 100%; text-decoration: none; font-size: 12.5px; font-weight: 800; color: var(--ok-d); }
+.bcard.combo.on { border-color: #a685f0; box-shadow: 0 3px 0 #cdb9f7; background: linear-gradient(#fbf8ff, #fff); }
+.bcard.combo.max { border-color: #f5b021; box-shadow: 0 3px 0 #e8cf8a; background: linear-gradient(#fff8e2, #fff); }
+.bcard.combo strong { color: #5a36b3; }
+.parts { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 2px dashed #e0d6f7; }
+.part { display: flex; align-items: center; gap: 8px; font-size: 12.5px; min-height: 36px; }
+.part > span { width: 22px; text-align: center; font-size: 17px; }
+.part > div { flex: 1; min-width: 0; }
+.part b { display: block; font-size: 12.5px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part div > i { display: block; height: 7px; border-radius: 4px; background: #e4dcf5; overflow: hidden; margin-top: 2px; }
+.part div > i > i { display: block; height: 100%; background: #8b5cf0; }
+.part.ok div > i > i { background: #2fa84f; }
+.part em { font-style: normal; font-weight: 800; color: var(--ink2); min-width: 40px; text-align: right; }
+.part u { text-decoration: none; color: #1f9d57; font-weight: 800; width: 24px; text-align: center; }
+.part button { flex: none; max-width: 44%; padding: 4px 9px; border-radius: 11px; border: 2px solid var(--edge); background: linear-gradient(#4fd07e, #1f9d57); color: #fff; font-size: 11.5px; font-weight: 800; line-height: 1.15; text-shadow: 0 1px 0 rgba(8, 18, 40, 0.4); }
+.part button small { display: block; font-size: 10.5px; }
+.part button.no { background: linear-gradient(#d3dbe7, #aab7c8); }
+.flash1 { animation: flash1 1.2s 2; }
+@keyframes flash1 { 50% { box-shadow: 0 0 0 5px #ffd93a; } }
+
+/* ───── fiche : actions en haut ───── */
+.fiche .grid { margin-bottom: 8px; }
+.fiche .big { margin-top: 0; margin-bottom: 9px; }
+.big.up2 { flex-direction: column; gap: 1px; padding: 7px 10px; }
+.big.up2 small { font-size: 11.5px; font-weight: 700; opacity: 0.95; line-height: 1.25; }
+.big.up2.no small { color: #4a5a74; text-shadow: none; }
+.acts { display: flex; gap: 7px; margin-bottom: 10px; }
+.acts button { flex: 1; min-width: 0; min-height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 16px; border: 2.5px solid var(--edge); background: linear-gradient(#fff, #dbe6f5); box-shadow: 0 3px 0 var(--edge); font-size: 12.5px; font-weight: 800; line-height: 1.1; }
+.acts button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.acts i { font-style: normal; font-size: 20px; line-height: 1.1; }
+.acts small { font-size: 11px; font-weight: 800; color: var(--ok-d); }
+.acts .hi { background: linear-gradient(#ffb04a, #f2761b); color: #fff; text-shadow: 0 1px 0 rgba(8, 18, 40, 0.4); }
+.acts .open { background: linear-gradient(#eafff1, #c4f0d3); }
+.acts .closed { background: linear-gradient(#ffe9e6, #ffc9c2); }
+.acts .sell { color: #b3241a; }
+.acts .sure { background: linear-gradient(#ff7a6b, #d8352a); color: #fff; }
+.acts .sure small { color: #fff; }
+.acts .off { opacity: 0.55; }
+.fiche .optrow > span { display: flex; justify-content: space-between; gap: 8px; }
+.fiche .optrow > span small { margin: 0; min-height: 0; font-weight: 600; text-align: right; }
+.links { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; }
+.links button { flex: none; padding: 6px 11px; border-radius: 12px; border: 2px solid #a685f0; background: #f6f1ff; font-size: 12.5px; font-weight: 800; color: #43288f; }
+.desc.top { margin-top: 4px; }
+
+/* ───── conseils (à part) ───── */
+.side button { position: relative; }
+.side .badge { top: -6px; right: -6px; }
+#b-adv { background: linear-gradient(#fff3b8, #ffcf4a); }
+button.bcard { width: 100%; text-align: left; }
+button.bcard:active { transform: translateY(2px); }
+.see { flex: none; min-width: 66px; text-align: right; font-weight: 800; }
+.see b { display: block; font-size: 15px; color: #14763f; }
+.see b.no { color: #b3241a; }
+.see small { font-size: 12px; color: #27519e; }
+.part button { background: #fff; color: #1d4384; border-color: #7fb0f0; text-shadow: none; }
+.part button small { color: #14763f; }
+.part button small.no { color: #b3241a; }
+span.prog { width: 100%; }
+@media (orientation: landscape) and (max-height: 560px) { .side { gap: 6px; } .side button { width: 45px; height: 45px; font-size: 20px; } }
+
+.qr svg { display: block; width: min(250px, 66vw); margin: 4px auto 10px; border-radius: 14px; border: 3px solid var(--edge); }
+.qr ol { margin: 0 0 8px; padding-left: 22px; font-size: 14px; line-height: 1.45; font-weight: 600; }
+.qr small { font-size: 11px; word-break: break-all; }

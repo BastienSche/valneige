@@ -8,6 +8,8 @@ Jeu de gestion de station de ski en 3D pour iPhone (portrait, tactile). Three.js
     npm run dev       # navigateur : http://localhost:5173
     npm run iphone    # QR code à scanner avec l'iPhone (même Wi-Fi ou partage de connexion)
 
+Pour continuer **ta** partie sur l'iPhone : dans le jeu sur le Mac, Réglages → « Continuer sur mon iPhone », puis scanne le QR code.
+
 Sur l'iPhone, dans Safari : Partager → « Sur l'écran d'accueil » pour jouer en plein écran.
 
 ## Application iPhone (Xcode)

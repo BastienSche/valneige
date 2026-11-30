@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
+import { transfert } from './scripts/transfert.mjs';
 
 // Service worker généré à la compilation : le jeu installé depuis Safari marche hors ligne.
 function offline() {
@@ -35,6 +36,6 @@ export default defineConfig({
   // port fixe : la sauvegarde dépend de l'adresse, il ne faut jamais en changer en silence
   server: { host: true, port: 5173, strictPort: true, allowedHosts: ['.local'], watch: { ignored: ['**/ios/**', '**/dist/**'] } },
   preview: { host: true, port: 4173, strictPort: true, allowedHosts: ['.local'] },
-  plugins: [offline()],
+  plugins: [offline(), transfert()],
   build: { target: 'es2020', chunkSizeWarningLimit: 1500 },
 });

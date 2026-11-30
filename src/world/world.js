@@ -90,6 +90,7 @@ export class PlotEntity {
 
   /** aperçu holographique du bâtiment à construire */
   showGhost(on) {
+    on = on && !this.blocked;
     if (on && !this.ghost && !this.level) {
       const m = buildModel(this.type, 1, this.variant);
       m.group.traverse((o) => {

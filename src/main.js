@@ -224,6 +224,7 @@ function start() {
   loading.classList.add('out');
   setTimeout(() => loading.remove(), 900);
   hud.welcome();
+  hud.receive?.();
   if (import.meta.env.DEV) {
     // outils de test : adv(s) avance la simulation sans attendre l'affichage
     const adv = (sec, step = 1 / 30) => { for (let t = 0; t < sec; t += step) frame(last + step * 1000); };

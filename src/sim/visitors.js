@@ -823,7 +823,7 @@ export class VisitorSim {
       s.fallsToday = (s.fallsToday || 0) + 1;
       if (G.bestLevel('secours')) G.count('rescue');
       const rescue = Math.min(5, G.bestLevel('secours'));
-      const heal = 1 - Math.min(0.7, 0.09 * G.bestLevel('clinique'));
+      const heal = (1 - Math.min(0.7, 0.09 * G.bestLevel('clinique'))) * (1 - Math.min(0.5, G.comboMul.falls || 0));
       a.fall = (rescue ? 2.6 - rescue * 0.25 : 4) * heal;
       v.sat -= (rescue ? Math.max(0.5, 3 - rescue * 0.5) : 6) * heal;
       if (!rescue && chance(0.3)) G.complain('safety');

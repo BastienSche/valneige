@@ -8,6 +8,7 @@ import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
 import { installBuild } from './build.js';
+import { advise, CAT_LABEL } from '../advisor.js';
 import { questDef } from '../progress.js';
 import { ECON, DISTRICTS } from '../config.js';
 
@@ -75,7 +76,7 @@ export class HUD {
       <button id="b-stats" class="c-green"><i>📊</i><small>Bilan</small></button>
       <button id="b-set" class="c-grey"><i>⚙️</i><small>Réglages</small></button>`;
     this.side = el('side');
-    this.side.innerHTML = '<button id="b-map" aria-label="Carte du monde">🗺️</button><button id="b-draw" aria-label="Tracer une piste">✏️</button><button id="b-home" aria-label="Revenir au village">🏠</button>';
+    this.side.innerHTML = '<button id="b-adv" aria-label="Conseils et combos">💡<span class="badge" id="b-abadge"></span></button><button id="b-map" aria-label="Carte du monde">🗺️</button><button id="b-draw" aria-label="Tracer une piste">✏️</button><button id="b-home" aria-label="Revenir au village">🏠</button>';
     this.root.append(this.side);
     this.bannerEl = el('banner');
     this.root.append(this.bannerEl);
@@ -101,6 +102,7 @@ export class HUD {
     on('b-ski', () => this.openSki());
     on('h-lvl', () => this.openTalents());
     on('b-map', () => this.openMap());
+    on('b-adv', () => this.openAdvice());
     on('b-set', () => this.openSettings());
     on('h-goal', () => this.openGoals());
     on('h-rating', () => this.openStats());
@@ -129,6 +131,12 @@ export class HUD {
     g.on('stale', () => {
       this._modal('<h2>👀 Partie ouverte ailleurs</h2><p class="sub">Un autre onglet joue cette partie et a avancé depuis. Pour ne rien perdre, cet onglet ne sauvegarde plus.</p><button class="big ok">Reprendre la partie ici</button>');
       this.modal.querySelector('.ok').addEventListener('click', () => location.reload());
+    });
+    g.on('combo', (c, st) => {
+      this.banner(`COMBO ${'★'.repeat(st)}`, `${c.name} : +${c.pct * st} % ${c.cats.map((k) => CAT_LABEL[k]).join(' et ')}`, c.icon, 'gold');
+      sfx('level');
+      g.addXp(20 * st);
+      this.extras?.fireworks(4);
     });
     g.on('sold', (name, gain) => { this.banner('+' + fmtMoney(gain), name + ' vendu', '💸', 'gold'); this._refreshPins(); });
     g.on('district', (id) => {
@@ -483,15 +491,21 @@ export class HUD {
   _refreshPins() {
     const g = this.g;
     let buyable = 0;
-    // seules les améliorations abordables les moins chères sont signalées
-    const ups = this.pins.map((p) => [p, g.info(p.kind, p.id).upCost]).filter((x) => x[1] != null && x[1] <= g.state.money).sort((a, b) => a[1] - b[1]).slice(0, 5).map((x) => x[0]);
+    // améliorations conseillées d'abord, puis une seule par type de bâtiment
+    const now = Date.now();
+    if (!this._advT || now - this._advT > 4000) { this._advT = now; const list = advise(g); this._adv = new Set(list.filter((o) => o.ok && o.act.t === 'sel').map((o) => o.act.kind + ':' + o.act.id)); this.$('b-abadge').textContent = list.filter((o) => o.ok && o.score >= 80).length || ''; }
+    const kinds = new Set(), recent = g.state.recent || [];
+    const typeOf = (p) => (p.kind === 'plot' ? g.world.plots[p.id]?.type : p.kind + p.id);
+    const ups = this.pins.map((p) => [p, g.info(p.kind, p.id).upCost]).filter((x) => x[1] != null && x[1] <= g.state.money && g.info(x[0].kind, x[0].id).level < Math.max(5, g.state.level))
+      .sort((a, b) => this._adv.has(b[0].kind + ':' + b[0].id) - this._adv.has(a[0].kind + ':' + a[0].id) || recent.filter((k) => k === typeOf(a[0])).length - recent.filter((k) => k === typeOf(b[0])).length || a[1] - b[1])
+      .filter(([p]) => { const t = typeOf(p); if (kinds.has(t)) return false; kinds.add(t); return true; }).slice(0, 4).map((x) => x[0]);
     const buys = this.pins.map((p) => [p, g.info(p.kind, p.id)]).filter(([, i]) => !i.level && i.reqOk && i.cost > 0 && i.cost <= g.state.money).sort((a, b) => b[1].cost - a[1].cost).slice(0, 4).map((x) => x[0]);
     for (const p of this.pins) {
       const i = g.info(p.kind, p.id);
       const can = g.state.money >= (i.level ? i.upCost : i.cost);
       let mode = '';
       if (!i.level) {
-        if (i.reqOk) {
+        if (i.reqOk && !(p.kind === 'plot' && g.world.plots[p.id]?.blocked)) {
           if (can) buyable++;
           if (this.mode === 'build') mode = can ? 'buy' : 'buy poor';
           else if (can && buys.includes(p)) mode = 'buy';
@@ -765,10 +779,10 @@ export class HUD {
     const rows = i.level
       ? [['Remontées', mine], ['Pistes', runs], ['Attractivité', '+' + M.appeal], ['Skieurs en plus', '+' + M.skiers]]
       : [['Altitude gagnée', `+${Math.round(top * 5)} m`], ['Attractivité', '+' + M.appeal], ['Pistes en plus', '+' + M.slopes], ['Remontées en plus', '+' + M.lifts], ['Skieurs en plus', '+' + M.skiers], ...(M.hub ? [['Offerts', M.liftName + ', ' + M.runName]] : [])];
-    let html = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><p class="desc">${esc(i.desc)}</p>
-      <div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+    let html = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body">`;
     if (i.level) html += M.hub ? '<button class="big orange" id="m-lift">🚠 Installer une remontée ici</button><button class="big alt" id="m-slope">✏️ Tracer une piste</button>' : '<button class="big alt" id="m-slope">✏️ Tracer une piste</button>';
     else html += i.reqOk ? '<button class="big num" id="m-buy"></button>' : `<button class="big no">🔒 Nécessite : ${esc(i.need)}</button>`;
+    html += `<p class="desc top">${esc(i.desc)}</p><div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
     this._open(html + '</div>', 'info');
     this.sel = { kind: 'massif', id };
     if (!i.level) g.world.ghostMassif(id, true);
@@ -783,100 +797,6 @@ export class HUD {
       if (b) { b.textContent = `${M.hub ? 'Faire surgir' : 'Agrandir'} · ${fmtMoney(i.cost)}`; b.classList.toggle('no', g.state.money < i.cost); }
     };
     this.live();
-  }
-
-  // ─── fiche d'un élément ───
-  select(kind, id, stay = false) {
-    if (kind === 'massif') { this.selectMassif(id); return; }
-    this._nav(kind + ':' + id, () => this.select(kind, id));
-    const g = this.g;
-    const i = g.info(kind, id);
-    this.sel = { kind, id };
-    const W = g.world;
-    const lvl = i.level > 5 ? `<em class="goldlvl num">★ Niveau d’or ${i.level - 5}</em>` : [1, 2, 3, 4, 5].map((k) => `<i class="${k <= i.level ? 'on' : ''}"></i>`).join('');
-    const head = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}${i.level ? `<div class="lvl" role="img" aria-label="Niveau ${i.level} sur 5">${lvl}</div>` : ''}</h2><button class="close" aria-label="Fermer">✕</button></header>`;
-    let html = head + '<div class="body">';
-    html += `<p class="desc">${esc(i.desc)}</p>`;
-    if (!i.level) {
-      const rows = [];
-      const d = i.def;
-      if (kind === 'lift') {
-        const l = W.lifts[id];
-        rows.push(['Débit', `${Math.round(l.throughput(1))} skieurs/min`], ['Longueur', `${Math.round(l.up.length * 6)} m`], ['Dénivelé', `${Math.round((l.top.y - l.base.y) * 5)} m`]);
-        rows.push(['Pistes desservies', i.def.slopes.map((s) => SLOPES[s].name).join(', ')]);
-      }
-      if (d.slots) rows.push(['Places', lv(d.slots, 1)]);
-      if (d.capacity) rows.push([d.kind === 'lodging' ? 'Lits' : 'Visiteurs en plus', '+' + lv(d.capacity, 1)]);
-      if (d.price) rows.push(['Prix', fmtMoney(lv(d.price, 1))]);
-      rows.push(['Attractivité', '+' + (kind === 'slope' ? d.appealV ?? DIFF[d.diff].appeal : lv(d.appeal, 1))]);
-      rows.push(['Entretien / jour', fmtMoney(kind === 'slope' ? 8 * ECON.mult : lv(d.upkeep, 1))]);
-      html += `<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
-      if (!i.reqOk) html += `<button class="big no">🔒 Nécessite : ${esc(LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '')}</button>`;
-      else html += `<button class="big num" id="s-buy"></button>${kind === 'plot' && !W.plots[id].plot.mountain ? '<button class="big alt" id="s-place">📍 Choisir un autre endroit</button>' : ''}`;
-    } else {
-      html += '<div class="grid num" id="s-live"></div>';
-      if (kind === 'plot' && i.def.kind === 'ticket') {
-        html += `<div class="stepper"><button id="p-" aria-label="Baisser le prix">−</button><div class="v num"><b id="p-v"></b><small id="p-h"></small></div><button id="p+" aria-label="Augmenter le prix">+</button></div>`;
-      }
-      if (i.upCost != null) {
-        html += `<div class="sec">${i.level >= 5 ? `★ Niveau d’or ${i.level - 4}` : `Niveau ${i.level + 1}`}</div><div class="box">${g.upgradeLines(kind, id).map(([a, b, c]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)} <span class="up">→ ${esc(c)}</span></b></div>`).join('')}${this._payback(kind, id, i)}</div>`;
-        html += '<button class="big num" id="s-up"></button>';
-      } else if (i.def.kind !== 'deco') html += '<button class="big alt">🏆 Niveau maximum</button>';
-      if (i.def.kind !== 'deco') html += this._ficheExtra(kind, id, i);
-      if (kind === 'slope') html += '<button class="big orange" id="s-ski">🎮 Skier cette piste</button>';
-      if (kind === 'lift') html += '<button class="big orange" id="s-draw">✏️ Tracer une piste d’ici</button>';
-      if (kind === 'plot' && !W.plots[id].plot.mountain) html += '<button class="big alt" id="s-move">📍 Déplacer</button>';
-      const why = g.sellBlock(kind, id);
-      html += why ? `<p class="desc center">🔒 ${esc(why)}</p>` : `<button class="big warn" id="s-del">Vendre · +${fmtMoney(g.sellValue(kind, id))}</button>`;
-    }
-    html += '</div>';
-    this._open(html, 'info');
-    if (!i.level) {
-      if (kind === 'slope') W.slopes[id].showGhost(true);
-      if (kind === 'lift') {
-        W.lifts[id].showGhost(true);
-        for (const s of LIFTS[id].slopes) if (SLOPES[s].bundled) W.slopes[s].showGhost(true);
-      }
-    }
-    const buy = this.sheet.querySelector('#s-buy');
-    const up = this.sheet.querySelector('#s-up');
-    this.sheet.querySelector('#s-ski')?.addEventListener('click', () => { sfx('click'); this.ski.start(id); });
-    this.sheet.querySelector('#s-draw')?.addEventListener('click', () => { sfx('click'); this.draw.startSlope(id); });
-    const del = this.sheet.querySelector('#s-del');
-    if (del) del.addEventListener('click', () => {
-      if (!del.dataset.ok) { sfx('click'); del.dataset.ok = 1; del.textContent = `Confirmer la vente · +${fmtMoney(g.sellValue(kind, id))}`; return; }
-      if (g.sell(kind, id)) this.closeSheet();
-    });
-    this.sheet.querySelector('#s-move')?.addEventListener('click', () => { sfx('click'); this.place.start(W.plots[id].type, id); });
-    this.sheet.querySelector('#s-place')?.addEventListener('click', () => { sfx('click'); const e = W.plots[id]; this.place.start(e.type, null, { x: e.pos.x, z: e.pos.z, rot: e.rot }); });
-    if (kind === 'plot' && !i.level) W.plots[id].showGhost(true);
-    if (buy) buy.addEventListener('click', () => g.buy(kind, id));
-    if (up) up.addEventListener('click', () => g.upgrade(kind, id));
-    const fiche = i.level && i.def.kind !== 'deco' ? this._bindFiche(kind, id) : null;
-    const pm = this.sheet.querySelector('#p-');
-    if (pm) {
-      const step = (d) => { sfx('click'); g.setTicketPrice(g.state.ticketPrice + d * Math.max(1, Math.round(g.fairPrice() / 60))); this.live(); };
-      this._hold(pm, () => step(-1));
-      this._hold(this.sheet.querySelector('#p\\+'), () => step(1));
-    }
-    this.live = () => {
-      const S = g.state;
-      fiche?.();
-      if (buy) { buy.className = 'big num' + (S.money >= i.cost ? '' : ' no'); buy.textContent = i.cost ? `Construire · ${fmtMoney(i.cost)}` : 'Ouvrir gratuitement'; }
-      if (up) { up.className = 'big num' + (S.money >= i.upCost ? '' : ' no'); up.textContent = `Améliorer · ${fmtMoney(i.upCost)}`; }
-      const live = this.sheet.querySelector('#s-live');
-      if (live) live.innerHTML = this._liveCells(kind, id, i).map(([a, b]) => `<div><b>${b}</b><small>${a}</small></div>`).join('');
-      const pv = this.sheet.querySelector('#p-v');
-      if (pv) {
-        pv.textContent = fmtMoney(S.ticketPrice);
-        const r = S.ticketPrice / g.fairPrice();
-        const h = this.sheet.querySelector('#p-h');
-        h.textContent = r < 0.75 ? 'Très bon marché : la foule arrive' : r < 0.98 ? 'Prix attractif' : r < 1.12 ? 'Prix juste' : r < 1.35 ? 'Un peu cher' : 'Trop cher, on fuit !';
-        h.className = r < 1.12 ? 'good' : r < 1.35 ? 'meh' : 'badc';
-      }
-    };
-    this.live();
-    if (!stay) this._focus(kind, id);
   }
 
   _liveCells(kind, id, i) {
@@ -971,7 +891,7 @@ export class HUD {
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div>
         <div class="sec">Ma partie</div>
         <p class="desc">La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.</p>
-        <div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><button class="big alt" id="o-bak">🕘 Copies de secours</button>
+        ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><button class="big alt" id="o-bak">🕘 Copies de secours</button>
         <div class="sec">Danger</div>
         <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}
       </div>`, 'settings');
@@ -993,6 +913,7 @@ export class HUD {
       this.g.save();
       e.target.blur();
     });
+    q('o-tel')?.addEventListener('click', () => { sfx('click'); this.openPhone(); });
     q('o-exp').addEventListener('click', () => { sfx('click'); this.openExport(); });
     q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
@@ -1035,7 +956,7 @@ export class HUD {
     if (g.offline) {
       const h = Math.floor(g.offline.secs / 3600), m = Math.floor((g.offline.secs % 3600) / 60);
       this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);
-    } else if (!g.state.intro) {
+    } else if (!g.state.intro && !new URLSearchParams(location.search).has('partie')) {
       g.state.intro = true;
       setTimeout(() => this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
         <div class="box">
