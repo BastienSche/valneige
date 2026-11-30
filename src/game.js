@@ -67,6 +67,7 @@ export class Game {
     this.comboStars = {};
     this.facilities = {};
     this.reserved = {};
+    this.park = {}; // parkings du jour : { n, r }
     this.state = freshState();
     this.hadSave = false;
     this.load();
@@ -502,6 +503,19 @@ export class Game {
     }
     return b;
   }
+  /**
+   * Établissement choisi par un visiteur : les moins remplis et les plus proches d'abord, avec une part de hasard.
+   * Les gens en chemin comptent, pour que tout le monde n'aille pas au même endroit.
+   */
+  pickFacility(list, v, taste = null) {
+    return weightedPick(list, (f) => {
+      const d = v ? Math.hypot(f.door.x - v.pos.x, f.door.z - v.pos.z) : 0;
+      return ((taste ? taste(f) : 1) * Math.sqrt(f.slots.length)) / (1 + f.load * 1.5) ** 2.2 / (1 + d / 110);
+    });
+  }
+  choose(kind, v) {
+    return this.pickFacility(Object.values(this.facilities).filter((f) => f.kind === kind && !f.closed && !f.mountain), v);
+  }
   typeInfo(type) {
     const d = BUILDINGS[type], n = this.idsOf(type).length, L = limitOf(this, type);
     const lot = PLOTS.find((p) => p.type === type && !p.mountain && !this.state.plots[p.id] && !p.custom);
@@ -778,7 +792,7 @@ export class Game {
         const n = S.guests[id] || 0, beds = this.beds(id);
         rows.push(['Lits occupés', `${n} / ${beds}`], ['Remplissage hier', last ? pct(last.n / Math.max(1, beds)) : '–'], ['Nuits encaissées', fmtMoney(n * this.nightPrice(id))], ['Recettes hier', last ? fmtMoney(last.r) : '–'], ['Moyenne 7 jours', avg === null ? '–' : fmtMoney(avg)], ['Entretien / jour', fmtMoney(up)]);
       } else if (d.kind === 'parking') {
-        rows.push(['Visiteurs présents', `${this.sim.count} / ${this.capacity()}`], ['Refusés aujourd’hui', S.today.refused], ['Parking payé auj.', fmtMoney(S.today.revenue.parking || 0)], ['Entretien / jour', fmtMoney(up)]);
+        rows.push(['Visiteurs présents', `${this.sim.count} / ${this.capacity()}`], ['Refusés aujourd’hui', S.today.refused], ['Voitures aujourd’hui', this.park[id]?.n || 0], ['Parking payé auj.', fmtMoney(this.park[id]?.r || 0)], ['Entretien / jour', fmtMoney(up)]);
       } else {
         rows.push(['Secours aujourd’hui', S.today.q?.rescue || 0], ['Temps de secours', `${Math.max(0.8, 2.6 - Math.min(5, e.level) * 0.25).toFixed(1).replace('.', ',')} s`], ['Entretien / jour', fmtMoney(up)]);
       }
@@ -1108,7 +1122,8 @@ export class Game {
   // ────────── hébergement & avis ──────────
   findLodging() {
     const opts = Object.keys(this.state.plots).filter((id) => this.beds(id) > (this.reserved[id] || 0));
-    const id = weightedPick(opts, (x) => this.beds(x) - (this.reserved[x] || 0));
+    // les établissements les plus vides d'abord, quelle que soit leur taille
+    const id = weightedPick(opts, (x) => { const b = this.beds(x), f = b - (this.reserved[x] || 0); return Math.sqrt(b) * (f / b) ** 1.6; });
     return id ? { id, door: this.world.plots[id].door } : null;
   }
   reserveLodging(id) { this.reserved[id] = (this.reserved[id] || 0) + 1; }
@@ -1225,7 +1240,7 @@ export class Game {
       const f = this.facilities[id];
       if (f) put('plot:' + id, f.today.revenue, f.today.clients);
       else if (this.world.plots[id].def.kind === 'lodging') put('plot:' + id, (S.guests[id] || 0) * this.nightPrice(id), S.guests[id] || 0);
-      else if (this.world.plots[id].def.kind === 'parking') put('plot:' + id, S.today.revenue.parking || 0, S.today.visitors);
+      else if (this.world.plots[id].def.kind === 'parking') put('plot:' + id, this.park[id]?.r || 0, this.park[id]?.n || 0);
     }
     const tl = Object.values(this.world.lifts).reduce((a, x) => a + x.servedToday, 0) || 1, fo = S.today.revenue.forfaits || 0;
     for (const id in S.lifts) put('lift:' + id, (fo * this.world.lifts[id].servedToday) / tl, this.world.lifts[id].servedToday);
@@ -1242,6 +1257,7 @@ export class Game {
     const S = this.state;
     S.day++;
     S.today = newDay();
+    this.park = {};
     S.quests = newQuests(this);
     S.closed = false;
     this.reserved = {};

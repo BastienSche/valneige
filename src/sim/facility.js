@@ -14,6 +14,7 @@ export class Facility {
     this.slots = [];
     this.today = { clients: 0, revenue: 0 };
     this.closed = false;
+    this.coming = 0; // visiteurs en chemin
     this.priceMul = 1;
     this.refresh();
   }
@@ -49,6 +50,12 @@ export class Facility {
     return out;
   }
 
+  /** remplissage : servis, en file et en chemin, rapportés aux places */
+  get load() {
+    let n = this.queue.length + this.coming;
+    for (const s of this.slots) if (s.occ) n++;
+    return n / Math.max(1, this.slots.length);
+  }
   get estWait() {
     const free = this.slots.filter((s) => !s.occ).length;
     if (free > this.queue.length) return 0;

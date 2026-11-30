@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  SLOPES, FUN, DIFF, GAPS_X, STREET_Z, SNOW_Z, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_ARRIVE, T_END, BUS_STOP, ALLEYS, lv,
+  SLOPES, FUN, DIFF, GAPS_X, STREET_Z, SNOW_Z, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_ARRIVE, T_END, BUS_STOP, ALLEYS, BUILDINGS, lv, gx,
 } from '../config.js';
 import { heightAt } from '../world/terrain.js';
 import { talent } from '../meta.js';
@@ -64,6 +64,7 @@ export class VisitorSim {
     this.list = [];
     this.spawnAcc = 0;
     this.morningGuests = [];
+    this.parked = {}; // voitures par parking
     for (const id in this.world.lifts) this.bindLift(id);
   }
 
@@ -97,17 +98,20 @@ export class VisitorSim {
     if (opts.guest) {
       // forfait séjour : pas de passage en caisse
       v.hasTicket = true;
-      G.earn('forfaits', Math.round(G.state.ticketPrice * 0.85), G.best('ticket')?.e);
+      G.earn('forfaits', Math.round(G.state.ticketPrice * 0.85), G.choose('ticket', null)?.e);
     }
     if (opts.door) {
       v.pos.copy(opts.door);
     } else if (G.idsOf('parking').length) {
-      const pk = this.world.plots[pick(G.idsOf('parking'))];
-      v.pos.copy(pk.door).add(_t.set(rand(-9, 9), 0, rand(0, 6)));
+      // chacun se gare dans le parking le moins rempli, et y revient le soir
+      v.park = weightedPick(G.idsOf('parking'), (id) => { const c = gx(BUILDINGS.parking.capacity, G.state.plots[id], 1.05); return Math.sqrt(c) / (1 + ((this.parked[id] || 0) / c) * 2) ** 2; });
+      this.parked[v.park] = (this.parked[v.park] || 0) + 1;
+      v.pos.copy(this.world.plots[v.park].door).add(_t.set(rand(-9, 9), 0, rand(0, 6)));
+      const c = (G.park[v.park] ||= { n: 0, r: 0 });
+      if (!opts.quiet) c.n++;
+      const pf = G.opt('plot', v.park).fee || 0;
+      if (pf && !opts.quiet) { const a = pf * 2 * G.mult; G.earn('parking', a, this.world.plots[v.park]); c.r += a; v.sat -= pf * 1.3; }
     } else v.pos.set(BUS_STOP.x + rand(-4, 4), 0, BUS_STOP.z + rand(-1, 1));
-    const pkId = G.idsOf('parking')[0];
-    const pf = pkId && !opts.guest ? G.opt('plot', pkId).fee : 0;
-    if (pf && !opts.quiet) { G.earn('parking', pf * 2 * G.mult, this.world.plots[pkId]); v.sat -= pf * 1.3; }
     v.pos.y = heightAt(v.pos.x, v.pos.z);
     this.list.push(v);
     G.state.today.visitors++;
@@ -118,6 +122,7 @@ export class VisitorSim {
   remove(v) {
     if (!v.alive) return;
     v.alive = false;
+    if (v.park && this.parked[v.park] > 0) this.parked[v.park]--;
     const a = v.action;
     if (a) {
       if (a.f) a.f.leave(v);
@@ -203,10 +208,10 @@ export class VisitorSim {
 
     if (!v.hasTicket) {
       if (closing) { v.leaving = true; return this._planLeave(v); }
-      return this._goFacility(v, G.best('ticket'));
+      return this._goFacility(v, G.choose('ticket', v));
     }
     if (!v.hasGear) {
-      const loc = G.best('rental');
+      const loc = G.choose('rental', v);
       if (loc) return this._goFacility(v, loc);
       if (!v.gearMiss) {
         v.gearMiss = true;
@@ -220,7 +225,7 @@ export class VisitorSim {
     }
     // besoins pressants
     if (v.bladder > 68 && !v.skipWC) {
-      const wc = G.best('toilet');
+      const wc = G.choose('toilet', v);
       if (wc && wc.queue.length < wc.slots.length * 3 + 5) return this._goFacility(v, wc);
       v.skipWC = true;
       v.sat -= 9;
@@ -245,7 +250,7 @@ export class VisitorSim {
     }
 
     // cours de ski
-    const school = G.best('school');
+    const school = G.choose('school', v);
     if (school && !v.lesson && v.skill === 0 && v.runsDone <= 1 && school.queue.length < 8 && chance(0.6)) {
       v.lesson = true;
       return this._goFacility(v, school);
@@ -267,6 +272,7 @@ export class VisitorSim {
       if (f.kind === 'toilet') v.bladder = 55;
       return [{ t: 'wait', time: 0.5 }];
     }
+    f.coming++;
     const spot = f.queueSpot(f.queue.length, new THREE.Vector3());
     const acts = [];
     if (f.mountain) acts.push({ t: 'walk', pts: [spot], i: 0, zone: v.zone });
@@ -279,13 +285,13 @@ export class VisitorSim {
   _pickLeisure(v) {
     const G = this.game;
     const opts = Object.values(G.facilities).filter((f) => (f.kind === 'fun' || f.kind === 'shop') && !f.closed && !v.seen?.includes(f.def) && (!f.def.night || G.state.minutes > 15 * 60) && f.queue.length < f.slots.length + 5);
-    return weightedPick(opts, (f) => (1 + f.def.sat * 0.2 + f.level * 0.3) / (1 + f.estWait / 16));
+    return G.pickFacility(opts, v, (f) => 1 + f.def.sat * 0.2 + f.level * 0.3);
   }
 
   _pickFood(v, where) {
     const G = this.game;
     const opts = Object.values(G.facilities).filter((f) => f.kind === 'food' && !f.closed && (where === 'village' ? !f.mountain : f.mountain === where) && f.queue.length < f.slots.length + 8);
-    return weightedPick(opts, (f) => (1 + f.def.hunger / 40 + f.level * 0.4) / (1 + f.estWait / 14));
+    return G.pickFacility(opts, v, (f) => 1 + f.def.hunger / 40 + f.level * 0.4);
   }
 
   /** @param from  plateau de départ (id de remontée) ; rien = village */
@@ -413,7 +419,7 @@ export class VisitorSim {
     if (v.apres < 3 && t > 14 * 60 && t < T_END - 45) {
       const leisure = this._pickLeisure(v);
       if (leisure && chance(0.6)) { v.apres++; return this._goFacility(v, leisure); }
-      const spa = G.best('spa');
+      const spa = G.choose('spa', v);
       if (spa && !v.spaDone && chance(0.4) && spa.queue.length < 6) {
         v.spaDone = true; v.apres++;
         return this._goFacility(v, spa);
@@ -439,7 +445,7 @@ export class VisitorSim {
 
   _planLeave(v) {
     v.leaving = true;
-    const pid = this.game.idsOf('parking')[0];
+    const pid = v.park && this.game.state.plots[v.park] ? v.park : this.game.idsOf('parking')[0];
     const pk = pid ? this.world.plots[pid].door : _t.set(BUS_STOP.x, 0, BUS_STOP.z);
     const tgt = new THREE.Vector3(pk.x + rand(-5, 5), 0, pk.z + rand(-1, 3));
     return [this.route(v, tgt, 'village'), { t: 'exit' }];
@@ -460,6 +466,12 @@ export class VisitorSim {
   update(dt) {
     const G = this.game;
     this._spawnLoop(dt);
+    // qui est en chemin vers où (recompté souvent : rien ne peut se perdre)
+    if ((this._ct = (this._ct || 0) - dt) < 0) {
+      this._ct = 0.35;
+      for (const id in G.facilities) G.facilities[id].coming = 0;
+      for (const v of this.list) for (const p of v.plan) if (p.t === 'facility') p.f.coming++;
+    }
     for (const id in G.facilities) G.facilities[id].update();
     for (let i = this.list.length - 1; i >= 0; i--) {
       const v = this.list[i];
