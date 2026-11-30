@@ -1,0 +1,23 @@
+{
+  "appId": "fr.valneige.station",
+  "appName": "Valneige",
+  "webDir": "dist",
+  "backgroundColor": "#0f1c33",
+  "zoomEnabled": false,
+  "loggingBehavior": "debug",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false,
+    "preferredContentMode": "mobile"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 8000,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 350,
+      "backgroundColor": "#0f1c33",
+      "showSpinner": false
+    }
+  }
+}

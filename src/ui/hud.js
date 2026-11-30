@@ -1,0 +1,1011 @@
+import * as THREE from 'three';
+import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, SKILL_LABEL, xpFor, lv, gx } from '../config.js';
+import { REV_LABEL } from '../game.js';
+import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
+import { setSound, setMusic, sfx } from '../audio.js';
+import { canVibrate, setHaptics, isIOS, standalone, clearSave } from '../native.js';
+import { meta, META_KEY, saveKey } from '../meta.js';
+import { ORDER } from '../stations.js';
+import { installMenus } from './menus.js';
+import { questDef } from '../progress.js';
+import { ECON, DISTRICTS } from '../config.js';
+
+const el = (cls, html = '', tag = 'div') => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  return e;
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const _p = new THREE.Vector3();
+
+export class HUD {
+  constructor(game, rig, camera) {
+    this.g = game;
+    this.rig = rig;
+    this.cam = camera;
+    this.root = document.getElementById('hud');
+    this.pinsEl = document.getElementById('pins');
+    this.flEl = document.getElementById('floaters');
+    this.tab = 'village';
+    this.sel = null;
+    this.mode = null;
+    this.t = 0;
+    this.moneyAgg = new Map();
+    this.floaters = [];
+    this.bubbles = [];
+    this._build();
+    this._events();
+    this._makePins();
+    this._lvlBadge();
+  }
+
+  // ────────── structure ──────────
+  _build() {
+    const top = el('top');
+    top.innerHTML = `
+      <div>
+        <button class="lvlb" id="h-lvl" aria-label="Niveau de la station"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle class="p" id="h-xp" cx="22" cy="22" r="19" pathLength="100"/></svg><b class="num" id="h-ln"></b></button>
+        <div class="chip money num">💰 <span class="mm"><b id="h-money"></b><span class="rate" id="h-rate"></span></span></div>
+        <button class="chip stat num" id="h-rating" aria-label="Note de la station"></button>
+        <button class="chip stat num" id="h-vis" aria-label="Visiteurs"></button>
+      </div>
+      <div>
+        <div class="chip day num" id="h-day"></div>
+        <div class="speed" role="group" aria-label="Vitesse">
+          <button data-s="0" aria-label="Pause">❚❚</button><button data-s="1">×1</button><button data-s="2">×2</button><button data-s="4">×4</button>
+        </div>
+      </div>
+      <div><button class="goal" id="h-goal"></button><div class="boost num" id="h-boost"></div></div>`;
+    this.root.append(top);
+
+    this.bottom = el('bottom');
+    this.bottom.innerHTML = `
+      <button id="b-goals" class="c-gold"><i>🎯</i><small>Objectifs</small><span class="badge" id="b-gbadge"></span></button>
+      <button id="b-ski" class="c-blue"><i>🎮</i><small>Skier</small></button>
+      <button id="b-build" class="main"><i>🏗️</i><small>Construire</small><span class="badge" id="b-badge"></span></button>
+      <button id="b-stats" class="c-green"><i>📊</i><small>Bilan</small></button>
+      <button id="b-set" class="c-grey"><i>⚙️</i><small>Réglages</small></button>`;
+    this.side = el('side');
+    this.side.innerHTML = '<button id="b-map" aria-label="Carte du monde">🗺️</button><button id="b-draw" aria-label="Tracer une piste">✏️</button><button id="b-home" aria-label="Revenir au village">🏠</button>';
+    this.root.append(this.side);
+    this.bannerEl = el('banner');
+    this.root.append(this.bannerEl);
+    this.tip = el('tip');
+    this.flash = el('flash');
+    document.getElementById('app').append(this.tip, this.flash);
+    this.root.append(this.bottom);
+    this.toasts = el('toasts');
+    this.root.append(this.toasts);
+    this.sheet = el('sheet');
+    this.root.append(this.sheet);
+    this.modal = el('modal');
+    this.root.append(this.modal);
+
+    const $ = (id) => this.root.querySelector('#' + id);
+    this.$ = $;
+    const on = (id, fn) => $(id).addEventListener('click', () => { sfx('click'); fn(); });
+    on('b-build', () => this.openBuild());
+    on('b-goals', () => this.openGoals());
+    on('b-stats', () => this.openStats());
+    on('b-home', () => { this.closeSheet(); this.rig.follow = null; this.rig.home(); });
+    on('b-draw', () => this.draw.startSlope());
+    on('b-ski', () => this.openSki());
+    on('h-lvl', () => this.openTalents());
+    on('b-map', () => this.openMap());
+    on('b-set', () => this.openSettings());
+    on('h-goal', () => this.openGoals());
+    on('h-rating', () => this.openStats());
+    on('h-vis', () => this.openStats());
+    this.root.querySelectorAll('.speed button').forEach((b) => b.addEventListener('click', () => {
+      sfx('click');
+      this.g.state.speed = +b.dataset.s;
+      this._speedUI();
+    }));
+    this._speedUI();
+  }
+
+  _speedUI() {
+    this.root.querySelectorAll('.speed button').forEach((b) => b.classList.toggle('on', +b.dataset.s === this.g.state.speed));
+  }
+
+  _events() {
+    const g = this.g;
+    g.on('toast', (m, i, k) => this.toast(m, i, k));
+    g.on('money', (ent, amt) => {
+      const a = this.moneyAgg.get(ent) || { sum: 0, t: 0 };
+      a.sum += amt;
+      this.moneyAgg.set(ent, a);
+    });
+    g.on('bubble', (v, e) => this._bubble(v, e));
+    g.on('sold', (name, gain) => { this.banner('+' + fmtMoney(gain), name + ' vendu', '💸', 'gold'); this._refreshPins(); });
+    g.on('district', (id) => {
+      const D = DISTRICTS[id];
+      this.closeSheet();
+      this.rig.flyTo(new THREE.Vector3(D.view[0], 4, D.view[1]), this.h > this.w ? 200 : 150, { az: 0.2, polar: 0.95, time: 1.4 });
+      this.banner(D.name, 'La ville s’agrandit !', D.icon, 'gold');
+      this.extras?.fireworks(8);
+    });
+    g.on('quest', (q, r) => this.toast(`Défi réussi : ${questDef(q.id).txt(q.n, fmtMoney)} · +${fmtMoney(r)}`, '🏅', 'gold'));
+    g.on('levelup', (n, rank, gift) => { this._lvlBadge(); this.banner(`NIVEAU ${n}`, `${rank} · +${fmtMoney(gift)}`, '⭐', 'gold'); this.extras?.fireworks(10); this._flash(); });
+    g.on('created', (kind, id) => this._addPin(kind, id));
+    g.on('massif', (id) => {
+      const M = MASSIFS[id];
+      this.closeSheet();
+      const [x, y, z, d] = M.view;
+      this.rig.flyTo(new THREE.Vector3(x, y * 0.55, z + 30), d * (this.h > this.w ? 1.35 : 1.05), { az: 0.12, polar: 1.05, time: 1.6 });
+      this.rig.quake = 5.4;
+      this._flash();
+      this.banner('LA TERRE TREMBLE', M.name + ' surgit !', M.icon, 'gold');
+    });
+    g.on('massifDone', (id) => {
+      const M = MASSIFS[id];
+      this.rig.quake = 0;
+      this.rig.setBounds(g.world.bounds());
+      this._refreshPins();
+      this.banner(M.name, M.hub ? 'Nouveau massif ouvert !' : 'Ta montagne s’agrandit !', '🎉', 'gold');
+      this.extras?.fireworks(14);
+      if (M.hub) setTimeout(() => this.toast('Installe des remontées depuis le plateau 🚠', '💡', 'gold'), 3200);
+    });
+    g.on('removed', (kind, id) => { this.pins = this.pins.filter((p) => { if (p.kind === kind && p.id === id) { p.el.remove(); return false; } return true; }); this.closeSheet(); });
+    g.on('objective', (o) => this.toast(`Objectif atteint : ${o.text} · +${fmtMoney(o.reward)}`, '🎯', 'gold'));
+    g.on('report', (r) => this.report(r));
+    g.on('built', (kind, id) => { this._refreshPins(); this.closeSheet(); this._focus(kind, id, true); const i = g.info(kind, id); this.rig.shake = 0.8; this.banner(i.name, kind === 'slope' ? 'Nouvelle piste ouverte !' : kind === 'lift' ? 'Nouvelle remontée !' : 'Construction terminée !', i.icon); });
+    g.on('upgraded', (kind, id, L) => { this.toast(`${g.info(kind, id).name} passe niveau ${L}`, '⬆️'); this.rig.shake = 0.45; this.hl?.set(null); if (this.sel) this.select(kind, id, true); });
+    g.on('newday', () => {
+      const w = WEATHERS[g.state.weather];
+      this.toast(`Jour ${g.state.day} · ${w.label}${g.state.powder ? ' · poudreuse fraîche !' : ''}`, w.icon);
+    });
+  }
+
+  resize() {
+    this.w = window.innerWidth;
+    this.h = window.innerHeight;
+  }
+
+  toast(msg, icon = '', kind = '') {
+    const t = el('toast ' + kind, `${icon} ${esc(msg)}`);
+    this.toasts.append(t);
+    while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
+    setTimeout(() => { t.style.opacity = 0; }, 2600);
+    setTimeout(() => t.remove(), 3000);
+  }
+
+  // ────────── repères 3D ──────────
+  _makePins() {
+    this.pins = [];
+    this._mkPin = (kind, id, pos) => {
+      const p = el('pin', '', 'button');
+      p.style.display = 'none';
+      p.addEventListener('click', (e) => { e.stopPropagation(); sfx('click'); this.select(kind, id); });
+      this.pinsEl.append(p);
+      p.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') this.hover(kind, id); });
+      p.addEventListener('pointerleave', () => this.hover(null));
+      this.pins.push({ kind, id, el: p, pos, mode: '' });
+    };
+    this._plotPin = (p) => this._mkPin('plot', p.id, () => _p.copy(this.g.world.plots[p.id].pos).setY(this.g.world.plots[p.id].pos.y + (this.g.state.plots[p.id] ? this.g.world.plots[p.id].height + 1.5 : 4.5)));
+    for (const p of PLOTS) this._plotPin(p);
+    for (const id in LIFTS) this._addPin('lift', id, true);
+    for (const id in SLOPES) this._addPin('slope', id, true);
+    // pièces à ramasser (pourboires), cadeaux, Yéti
+    this.tipPins = new Map();
+    this.specials = new Map();
+    this._refreshPins();
+  }
+
+  _addPin(kind, id, quiet) {
+    if (kind === 'plot') this._plotPin(PLOTS.find((p) => p.id === id));
+    else if (kind === 'lift') this._mkPin('lift', id, () => { const l = this.g.world.lifts[id]; return _p.copy(l.base).setY(l.base.y + (l.built ? l.T.stationH + 6 : 5)); });
+    else this._mkPin('slope', id, () => { const s = this.g.world.slopes[id]; return _p.copy(s.mid).setY(s.mid.y + 4); });
+    if (!quiet) this._refreshPins();
+  }
+
+  _updateTips() {
+    const g = this.g;
+    const s = this._ts || (this._ts = new THREE.Vector3());
+    const busy = this.sheet.classList.contains('open') || this.hidden;
+    for (const [ent, n] of g.tips || []) {
+      let p = this.tipPins.get(ent);
+      if (n >= g.tipMin()) {
+        if (!p) {
+          const e = el('coinpin', '🪙', 'button');
+          e.setAttribute('aria-label', 'Ramasser les pourboires');
+          e.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const got = g.collectTip(ent);
+            if (!got) return;
+            sfx('coin2', 4);
+            this.flyCoins(_p.copy(ent.pos).setY(ent.pos.y + (ent.height || 6) + 2), 6);
+            const f = el('fl num tipgain', '+' + fmtMoney(got));
+            this.flEl.append(f);
+            this.floaters.push({ el: f, pos: ent.pos.clone().setY(ent.pos.y + (ent.height || 6) + 2), t: 0 });
+          });
+          this.pinsEl.append(e);
+          p = { el: e };
+          this.tipPins.set(ent, p);
+        }
+        const w = _p.copy(ent.pos).setY(ent.pos.y + (ent.height || 6) + 2.4);
+        const ok = !busy && this._project(w, s) && this.cam.position.distanceTo(w) < 420;
+        p.el.style.display = ok ? '' : 'none';
+        if (ok) p.el.style.transform = `translate(${(s.x + 19).toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
+      } else if (p) {
+        p.el.remove();
+        this.tipPins.delete(ent);
+      }
+    }
+    // repères spéciaux, collés au bord de l'écran s'ils sont hors champ
+    const X = this.extras;
+    if (!X) return;
+    const live = new Map();
+    if (this.hazards) for (const id in this.g.state.risk) if (this.g.state.risk[id] > 0.6 && this.g.world.slopes[id]?.open) live.set('risk' + id, { pos: this.g.world.slopes[id].mid, icon: '⚠️', act: () => this.select('slope', id), h: 5, cls: 'danger' });
+    for (const gf of X.gifts) live.set(gf.id, { pos: gf.m.position, icon: '🎁', act: () => X.openGift(gf), h: 6 });
+    if (X.yeti && !X.yeti.flee) live.set('yeti', { pos: X.ym.position, icon: '🦍', act: () => X.hitYeti(), h: 8, cls: 'danger' });
+    for (const [k, p] of this.specials) if (!live.has(k)) { p.el.remove(); this.specials.delete(k); }
+    for (const [k, o] of live) {
+      let p = this.specials.get(k);
+      if (!p) {
+        const e = el('spin ' + (o.cls || ''), o.icon, 'button');
+        p = { el: e, act: o.act, edge: false };
+        e.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (p.edge) { this.closeSheet(); this.rig.follow = null; this.rig.flyTo(o.pos.clone(), 95, { polar: 1.1 }); sfx('click'); }
+          else p.act();
+        });
+        this.pinsEl.append(e);
+        this.specials.set(k, p);
+      }
+      _p.copy(o.pos).setY(o.pos.y + o.h);
+      s.copy(_p).project(this.cam);
+      const behind = s.z > 1;
+      let x = (s.x * 0.5 + 0.5) * this.w, y = (-s.y * 0.5 + 0.5) * this.h;
+      if (behind) { x = this.w - x; y = this.h * 0.8; }
+      const cx = clamp(x, 34, this.w - 34), cy = clamp(y, 190, this.h - 130);
+      p.edge = behind || Math.abs(cx - x) > 1 || Math.abs(cy - y) > 1;
+      p.el.classList.toggle('edge', p.edge);
+      p.el.style.display = busy ? 'none' : '';
+      p.el.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) translate(-50%, -100%)`;
+    }
+  }
+
+  // ────────── surbrillance & infobulle ──────────
+  _objects(kind, id) {
+    const W = this.g.world;
+    if (kind === 'plot') { const e = W.plots[id]; return [e.group, e.marker, e.ghost?.visible ? e.ghost : null].filter(Boolean); }
+    if (kind === 'lift') { const l = W.lifts[id]; return l ? [l.built ? l.group : l.ghost].filter(Boolean) : []; }
+    if (kind === 'slope') { const x = W.slopes[id]; return x ? [x.built ? x.group : x.ghost].filter(Boolean) : []; }
+    if (kind === 'yeti') return [this.extras.ym];
+    if (kind === 'gift') return [id].filter(Boolean);
+    return [];
+  }
+
+  hover(kind, id = null, x = 0, y = 0) {
+    const key = kind ? kind + ':' + (id?.uuid || id) : null;
+    if (key !== this.hoverKey) {
+      const old = this.hoverSel;
+      if (old?.kind === 'plot') this.g.world.plots[old.id]?.showGhost(this.sel?.kind === 'plot' && this.sel.id === old.id);
+      this.hoverKey = key;
+      this.hoverSel = kind ? { kind, id } : null;
+      if (kind === 'plot' && !this.g.state.plots[id]) this.g.world.plots[id].showGhost(true);
+      if (kind) sfx('hover');
+      this._tipHtml();
+    }
+    document.getElementById('scene').style.cursor = kind ? 'pointer' : 'grab';
+    if (x && kind) {
+      this.tip.style.transform = `translate(${clamp(x + 16, 6, this.w - 220)}px, ${clamp(y + 18, 6, this.h - 90)}px)`;
+      this.tip.classList.add('on');
+    } else this.tip.classList.remove('on');
+  }
+
+  _tipHtml() {
+    const h = this.hoverSel;
+    if (!h) return;
+    const g = this.g;
+    let html = '';
+    if (h.kind === 'visitor') html = `<b>${esc(this._vname(h.id))}</b><span>${SKILL_LABEL[h.id.skill]} · ${this._mood(h.id)}</span>`;
+    else if (h.kind === 'yeti') html = '<b>🦍 Le Yéti</b><span>Frappe !</span>';
+    else if (h.kind === 'gift') html = '<b>🎁 Cadeau surprise</b><span>Ouvre-le</span>';
+    else if (h.kind === 'decor') html = '<b>👀 Curiosité</b><span>Touche pour en savoir plus</span>';
+    else {
+      const i = g.info(h.kind, h.id);
+      html = `<b>${i.icon} ${esc(i.name)}</b><span>${i.level ? `Niveau ${i.level}${i.upCost != null ? ` · améliorer ${fmtMoney(i.upCost)}` : ' · max'}` : i.reqOk ? `À construire · ${fmtMoney(i.cost)}` : `🔒 ${esc(LIFTS[i.req.lift].name)}`}</span>`;
+    }
+    this.tip.innerHTML = html;
+  }
+
+  _applyHighlight() {
+    if (!this.hl) return;
+    const t = this.hoverSel || this.press || (this.sel && this.sheet.classList.contains('open') ? this.sel : null);
+    if (!t || this.hidden || t.kind === 'visitor' || t.kind === 'decor' || t.kind === 'massif') { this.hl.set(null); }
+    else {
+      let col = '#ffd23a';
+      if (t.kind === 'yeti') col = '#ff4040';
+      else if (t.kind === 'gift') col = '#ff6bd6';
+      else {
+        const i = this.g.info(t.kind, t.id);
+        if (!i.level) col = !i.reqOk ? '#ff6a5a' : this.g.state.money >= i.cost ? '#45ff97' : '#ffae3a';
+      }
+      const o = this._objects(t.kind, t.id);
+      this.hl.set(t.kind + ':' + (t.id?.uuid || t.id) + ':' + o.map((x) => x.id).join(), o, col);
+    }
+    // anneau sous un visiteur
+    const v = (this.hoverSel?.kind === 'visitor' && this.hoverSel.id) || this.rig.follow;
+    if (!this.ring) {
+      this.ring = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.4, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd23a', transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.9, 4).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: '#ffd23a' }));
+      cone.position.y = 3.9;
+      this.ring.add(cone);
+      this.g.world.scene.add(this.ring);
+    }
+    this.ring.visible = !!v && v.alive && v.pose !== 'hidden' && !this.hidden;
+    if (this.ring.visible) {
+      this.ring.position.copy(v.pos).y += 0.35;
+      this.ring.rotation.y += 0.05;
+    }
+  }
+
+  // ────────── visiteurs ──────────
+  _vname(v) {
+    const N = ['Léa', 'Hugo', 'Inès', 'Noé', 'Jade', 'Tom', 'Zoé', 'Sacha', 'Lina', 'Max', 'Nina', 'Théo', 'Alix', 'Milo', 'Chloé', 'Axel', 'Rose', 'Enzo', 'Lou', 'Oscar', 'Maya', 'Léon', 'Iris', 'Gabin'];
+    return N[v.id % N.length];
+  }
+  _mood(v) { return v.sat > 78 ? '😍 ravi' : v.sat > 58 ? '😊 content' : v.sat > 40 ? '😐 moyen' : '😡 fâché'; }
+  _doing(v) {
+    const a = v.action;
+    if (!a) return 'réfléchit';
+    if (a.t === 'ski') return 'descend ' + a.slope.def.name;
+    if (a.t === 'ride') return 'monte en ' + a.lift.T.label.toLowerCase();
+    if (a.t === 'liftQueue') return 'attend la remontée';
+    if (a.t === 'facility') return (a.phase === 'serve' ? 'profite : ' : 'fait la queue : ') + a.f.def.name;
+    return v.leaving ? 'rentre' : 'se promène';
+  }
+
+  nearestVisitor(x, y, r) {
+    let best = null, bd = r;
+    const s = this._vs || (this._vs = new THREE.Vector3());
+    for (const v of this.g.sim.list) {
+      if (v.pose === 'hidden') continue;
+      _p.copy(v.pos).y += 1.2;
+      if (this.cam.position.distanceToSquared(_p) > 150 * 150) continue;
+      if (!this._project(_p, s)) continue;
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best;
+  }
+
+  selectVisitor(v) {
+    this.sel = null;
+    this._open(`<header><span class="ico">⛷️</span><h2>${esc(this._vname(v))}<div class="mini">${SKILL_LABEL[v.skill]}</div></h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><div class="grid num" id="v-l"></div><div class="box" id="v-b"></div><button class="big alt" id="v-f">🎥 Suivre</button></div>`, 'info');
+    const f = this.sheet.querySelector('#v-f');
+    f.addEventListener('click', () => { sfx('click'); this.rig.follow = v; this.closeSheet(); this.rig.flyTo(v.pos.clone(), 24, { polar: 1.2, time: 0.8 }); });
+    this.live = () => {
+      if (!v.alive) { this.closeSheet(); return; }
+      this.sheet.querySelector('#v-l').innerHTML = `<div><b>${this._mood(v).split(' ')[0]} ${Math.round(clamp(v.sat, 0, 100))} %</b><small>Humeur</small></div><div><b>${v.runsDone}</b><small>Descentes</small></div><div><b>${fmtMoney(v.spent)}</b><small>Dépensé</small></div>`;
+      this.sheet.querySelector('#v-b').innerHTML = `<div class="kv"><span>En ce moment</span><b>${esc(this._doing(v))}</b></div><div class="kv"><span>Faim</span><b>${this._bar(v.hunger)}</b></div><div class="kv"><span>Envie pressante</span><b>${this._bar(v.bladder)}</b></div>`;
+    };
+    this.live();
+  }
+  _bar(n) { const k = clamp(n, 0, 100); return `<i class="meter"><i style="width:${k}%;background:${k > 70 ? '#e5483a' : k > 45 ? '#f5a623' : '#27b868'}"></i></i>`; }
+
+  // ────────── effets d'interface ──────────
+  setHidden(on) {
+    this.hidden = on;
+    this.root.classList.toggle('off', on);
+    this.pinsEl.classList.toggle('off', on);
+    if (on) this.hover(null);
+  }
+
+  banner(title, sub = '', icon = '', cls = '') {
+    const b = this.bannerEl;
+    b.className = 'banner ' + cls;
+    b.innerHTML = `<div class="rays"></div><div class="rib"><span>${icon}</span><div><b>${esc(title)}</b><small>${esc(sub)}</small></div></div>`;
+    void b.offsetWidth;
+    b.classList.add('go');
+  }
+
+  _flash() {
+    this.flash.classList.remove('go');
+    void this.flash.offsetWidth;
+    this.flash.classList.add('go');
+  }
+
+  flyCoins(world, n = 6) {
+    const s = this._cs || (this._cs = new THREE.Vector3());
+    if (!this._project(world, s)) return;
+    const t = this.$('h-money').getBoundingClientRect();
+    for (let i = 0; i < n; i++) {
+      const e = el('flycoin', '🪙');
+      this.flEl.append(e);
+      const ang = Math.random() * 6.28, r = 24 + Math.random() * 38;
+      e.animate([
+        { transform: `translate(${s.x}px, ${s.y}px) translate(-50%,-50%) scale(0.4)` },
+        { transform: `translate(${s.x + Math.cos(ang) * r}px, ${s.y + Math.sin(ang) * r}px) translate(-50%,-50%) scale(1.15)`, offset: 0.3 },
+        { transform: `translate(${t.left + 6}px, ${t.top + 10}px) translate(-50%,-50%) scale(0.7)` },
+      ], { duration: 650 + i * 55, easing: 'cubic-bezier(.4,0,.6,1)' }).onfinish = () => {
+        e.remove();
+        const c = this.$('h-money').closest('.chip');
+        c.classList.remove('pulse');
+        void c.offsetWidth;
+        c.classList.add('pulse');
+        sfx('coin');
+      };
+    }
+  }
+
+  /** propose de tracer une piste depuis une nouvelle remontée */
+  askDraw(id) {
+    if (!LIFTS[id] || this.draw.active) return;
+    this._modal(`<h2>✏️ Et les pistes ?</h2><p class="sub">${esc(LIFTS[id].name)} attend ses premières descentes.</p><button class="big ok go">Tracer une piste</button><button class="big alt ok2">Plus tard</button>`);
+    this.modal.querySelector('.go').addEventListener('click', () => this.draw.startSlope(id));
+    this.modal.querySelector('.ok2').addEventListener('click', () => this.modal.classList.remove('open'));
+  }
+
+  // ─── skier ───
+  openSki() {
+    const g = this.g;
+    const M = ['▫️', '🥉', '🥈', '🥇'];
+    this._open('<header><span class="ico">🎮</span><h2>Quelle piste veux-tu skier ?</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"></div>', 'ski');
+    const body = this.sheet.querySelector('.body');
+    const ids = Object.keys(g.state.slopes).filter((id) => g.world.slopes[id]?.built);
+    for (const id of ids) {
+      const i = g.info('slope', id);
+      const rec = this.ski.record(id);
+      const c = el('card', '', 'button');
+      c.innerHTML = `<span class="ico">${M[rec.medal] === '▫️' ? i.icon : M[rec.medal]}</span><span class="txt"><b>${esc(i.name)}</b><p>${rec.best ? `Record : ${rec.best.toFixed(2).replace('.', ',')} s` : 'Jamais skiée'}</p><span class="tag" style="background:${DIFF[i.def.diff].color};color:#fff">${DIFF[i.def.diff].label}</span></span><span class="price">SKIER</span>`;
+      c.addEventListener('click', () => { sfx('click'); this.ski.start(id); });
+      this._cardHover(c, 'slope', id);
+      body.append(c);
+    }
+  }
+
+  _cardHover(c, kind, id) {
+    c.addEventListener('pointerenter', () => this.hover(kind, id));
+    c.addEventListener('pointerleave', () => this.hover(null));
+  }
+
+  _refreshPins() {
+    const g = this.g;
+    let buyable = 0;
+    // seules les améliorations abordables les moins chères sont signalées
+    const ups = this.pins.map((p) => [p, g.info(p.kind, p.id).upCost]).filter((x) => x[1] != null && x[1] <= g.state.money).sort((a, b) => a[1] - b[1]).slice(0, 5).map((x) => x[0]);
+    const buys = this.pins.map((p) => [p, g.info(p.kind, p.id)]).filter(([, i]) => !i.level && i.reqOk && i.cost > 0 && i.cost <= g.state.money).sort((a, b) => b[1].cost - a[1].cost).slice(0, 4).map((x) => x[0]);
+    for (const p of this.pins) {
+      const i = g.info(p.kind, p.id);
+      const can = g.state.money >= (i.level ? i.upCost : i.cost);
+      let mode = '';
+      if (!i.level) {
+        if (i.reqOk) {
+          if (can) buyable++;
+          if (this.mode === 'build') mode = can ? 'buy' : 'buy poor';
+          else if (can && buys.includes(p)) mode = 'buy';
+        }
+      } else if (ups.includes(p)) {
+        mode = 'up';
+        if (this.mode === 'build') mode = '';
+      }
+      if (mode !== p.mode) {
+        p.mode = mode;
+        p.el.className = 'pin ' + mode;
+        if (mode === 'up') p.el.innerHTML = '⬆️';
+        else if (mode) p.el.innerHTML = `${i.icon}<small class="num">${fmtMoney(i.cost)}</small>`;
+        p.el.style.display = mode ? '' : 'none';
+      }
+    }
+    const b = this.$('b-badge');
+    b.textContent = buyable || '';
+  }
+
+  _project(v, out) {
+    out.copy(v).project(this.cam);
+    const ok = out.z < 1 && Math.abs(out.x) < 1.15 && Math.abs(out.y) < 1.15;
+    out.x = (out.x * 0.5 + 0.5) * this.w;
+    out.y = (-out.y * 0.5 + 0.5) * this.h;
+    return ok;
+  }
+
+  _updatePins() {
+    if (this.hidden) return;
+    const s = this._ps || (this._ps = new THREE.Vector3());
+    const busy = this.sheet.classList.contains('open') && this.mode !== 'build';
+    const dist = this.rig.distance;
+    for (const p of this.pins) {
+      if (!p.mode) continue;
+      const w = p.pos();
+      const near = this.cam.position.distanceTo(w);
+      const ok = !busy && this._project(w, s) && (p.mode !== 'up' || near < 260) && (this.mode === 'build' || dist < 430);
+      p.el.style.visibility = ok ? 'visible' : 'hidden';
+      if (ok) p.el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
+    }
+  }
+
+  // ────────── textes flottants & bulles ──────────
+  _flushMoney(dt) {
+    for (const [ent, a] of this.moneyAgg) {
+      a.t -= dt;
+      if (a.sum > 0 && a.t <= 0) {
+        a.t = 1.1;
+        const e = el('fl num', '+' + fmtMoney(a.sum));
+        a.sum = 0;
+        this.flEl.append(e);
+        this.floaters.push({ el: e, pos: ent.pos.clone().setY(ent.pos.y + (ent.height || 6) + 0.5), t: 0 });
+      }
+    }
+    const s = this._fs || (this._fs = new THREE.Vector3());
+    for (let i = this.floaters.length - 1; i >= 0; i--) {
+      const f = this.floaters[i];
+      f.t += dt;
+      if (f.t > 1.5) { f.el.remove(); this.floaters.splice(i, 1); continue; }
+      const ok = this._project(f.pos, s) && this.cam.position.distanceTo(f.pos) < 330;
+      f.el.style.display = ok ? '' : 'none';
+      if (ok) {
+        f.el.style.transform = `translate(${s.x.toFixed(1)}px, ${(s.y - f.t * 34).toFixed(1)}px) translate(-50%, -100%)`;
+        f.el.style.opacity = String(Math.min(1, (1.5 - f.t) * 2));
+      }
+    }
+  }
+
+  _bubble(v, emoji) {
+    if (this.bubbles.length > 16) return;
+    if (this.cam.position.distanceTo(v.pos) > 210) return;
+    const e = el('bb', emoji);
+    this.flEl.append(e);
+    this.bubbles.push({ el: e, v, t: 0 });
+  }
+
+  _updateBubbles(dt) {
+    const s = this._bs || (this._bs = new THREE.Vector3());
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i];
+      b.t += dt;
+      if (b.t > 2.2 || !b.v.alive) { b.el.remove(); this.bubbles.splice(i, 1); continue; }
+      const ok = this._project(_p.copy(b.v.pos).setY(b.v.pos.y + 3.2), s);
+      b.el.style.display = ok ? '' : 'none';
+      if (ok) {
+        const k = Math.min(1, b.t * 6);
+        b.el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%) scale(${k})`;
+      }
+    }
+  }
+
+  // ────────── boucle ──────────
+  update(dt) {
+    this._updatePins();
+    this._updateTips();
+    this._applyHighlight();
+    this._flushMoney(dt);
+    this._updateBubbles(dt);
+    this.t += dt;
+    if (this.t < 0.16) return;
+    this.t = 0;
+    const g = this.g, S = g.state;
+    const $ = this.$;
+    // compteur animé
+    this.shown = this.shown === undefined ? S.money : this.shown + (S.money - this.shown) * 0.45;
+    if (Math.abs(this.shown - S.money) < 2) this.shown = S.money;
+    $('h-money').textContent = fmtMoney(this.shown);
+    $('h-ln').textContent = S.level;
+    $('h-xp').style.strokeDashoffset = 100 - clamp((S.xp / xpFor(S.level)) * 100, 0, 100);
+    $('h-boost').textContent = S.boost > 0 ? `⚡ ×2 · ${Math.ceil(S.boost)} s` : '';
+    $('h-money').closest('.chip').classList.toggle('neg', S.money < 0);
+    const inc = g.incomePerMin();
+    $('h-rate').textContent = inc > 0 ? `+${fmtShort(inc)}/min` : '';
+    $('h-rating').innerHTML = `⭐ ${S.rating.toFixed(1).replace('.', ',')}`;
+    $('h-vis').innerHTML = `⛷️ ${g.sim.count}<small>/${g.capacity()}</small>`;
+    const w = WEATHERS[S.weather];
+    $('h-day').innerHTML = `${g.isNight ? '🌙' : w.icon} <span>Jour ${S.day}</span> <b class="clock">${fmtTime(S.minutes)}</b>`;
+    const next = OBJECTIVES.find((o) => !S.objectives.includes(o.id));
+    $('h-goal').innerHTML = next ? `🎯 <span>${esc(next.text)}</span> <b class="num">+${fmtMoney(next.reward)}</b>` : '🏆 <span>Tous les objectifs sont atteints !</span>';
+    this._refreshPins();
+    const mt = fmtMoney(this.g.state.money);
+    document.querySelectorAll('[data-money]').forEach((e) => { if (e.textContent !== mt) e.textContent = mt; });
+    if (this.live) this.live();
+  }
+
+  // ────────── panneaux ──────────
+  _open(html, mode) {
+    this._clearGhost();
+    this.mode = mode;
+    this.sheet.innerHTML = html;
+    this.sheet.classList.add('open');
+    this.bottom.classList.add('hide');
+    this.live = null;
+    this.rig.shiftTo = this.h > this.w ? (this.sheet.offsetHeight / this.h) * 0.46 : 0;
+    const c = this.sheet.querySelector('.close');
+    if (c) c.addEventListener('click', () => { sfx('click'); this.closeSheet(); });
+    this._refreshPins();
+  }
+
+  closeSheet() {
+    this._clearGhost();
+    this.sheet.classList.remove('open');
+    this.bottom.classList.remove('hide');
+    this.rig.shiftTo = 0;
+    this.mode = null;
+    this.sel = null;
+    this.live = null;
+    this._refreshPins();
+  }
+
+  _clearGhost() {
+    this.g.world.ghostMassif(null, false);
+    for (const id in SLOPES) this.g.world.slopes[id].showGhost(false);
+    for (const id in LIFTS) this.g.world.lifts[id].showGhost(false);
+    for (const p of PLOTS) if (!(this.hoverSel?.kind === 'plot' && this.hoverSel.id === p.id)) this.g.world.plots[p.id].showGhost(false);
+  }
+
+  _focus(kind, id, built = false) {
+    const W = this.g.world;
+    const port = this.h > this.w;
+    if (kind === 'plot') {
+      const e = W.plots[id];
+      const d = { hotel: 74, parking: 84, spa: 62 }[e.type] || 52;
+      const az = e.plot.face > 0 ? 0.45 : Math.PI - 0.45;
+      this.rig.flyTo(e.pos.clone().setY(e.pos.y + 4), d * (port ? 1.3 : 1), { az, polar: 1.08 });
+    } else if (kind === 'lift') {
+      const l = W.lifts[id];
+      const mid = l.base.clone().lerp(l.top, built ? 0.45 : 0.4);
+      this.rig.flyTo(mid, l.flatLen * (port ? 1.05 : 0.8) + 60, { az: 0.5, polar: 1.02, time: 1.5 });
+    } else {
+      const s = W.slopes[id];
+      this.rig.flyTo(s.mid.clone(), s.length * (port ? 0.8 : 0.62) + 50, { az: s.mid.x > 0 ? 0.4 : -0.4, polar: 0.95, time: 1.5 });
+    }
+  }
+
+  // ─── construire ───
+  openBuild() {
+    this.sel = null;
+    this._open(`
+      <header><span class="ico">🏗️</span><h2>Construire</h2><b class="pill num" data-money></b><button class="close" aria-label="Fermer">✕</button></header>
+      <div class="tabs">
+        <button data-t="village">Village</button><button data-t="lift">Remontées</button><button data-t="slope">Pistes</button><button data-t="massif">Agrandir</button>
+      </div><div class="body"></div>`, 'build');
+    this.sheet.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.tab = b.dataset.t; this._fillBuild(); }));
+    this._fillBuild();
+  }
+
+  _fillBuild() {
+    const g = this.g;
+    this.sheet.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === this.tab));
+    let items = [];
+    if (this.tab === 'massif') { this._fillMassifs(); return; }
+    if (this.tab === 'village') { this._fillTown(); return; }
+    else if (this.tab === 'lift') items = Object.keys(LIFTS).map((id) => g.info('lift', id));
+    else items = Object.keys(SLOPES).map((id) => g.info('slope', id));
+    items = items.filter((i) => !(i.kind === 'slope' && i.def.bundled && !i.level));
+    const rank = (i) => (i.level ? 3 : i.reqOk ? 0 : 1);
+    items.sort((a, b) => rank(a) - rank(b) || a.cost - b.cost);
+    const body = this.sheet.querySelector('.body');
+    body.innerHTML = '';
+    if (this.tab !== 'village') {
+      const sl = this.tab === 'slope';
+      const c = el('card hero', `<span class="ico">✏️</span><span class="txt"><b>${sl ? 'Trace ta propre piste' : 'Installe ta remontée'}</b><p>${sl ? 'Dessine-la au doigt, du sommet au village. Autant que tu veux !' : 'Choisis le bas et le sommet, n’importe où sur la montagne.'}</p></span><span class="price">GO</span>`, 'button');
+      c.addEventListener('click', () => { sfx('click'); if (sl) this.draw.startSlope(); else this.draw.startLift(); });
+      body.append(c);
+    }
+    for (const i of items) {
+      const can = g.state.money >= i.cost;
+      const c = el('card' + (!i.level && !i.reqOk ? ' locked' : ''), '', 'button');
+      const right = i.level
+        ? `<span class="price done">Niv. ${i.level}${i.level === 5 ? ' max' : ''}</span>`
+        : i.reqOk ? `<span class="price num ${can ? '' : 'no'}">${fmtMoney(i.cost)}</span>` : '<span class="price no">🔒</span>';
+      const sub = !i.level && !i.reqOk ? `Nécessite : ${i.req.massif ? MASSIFS[i.req.massif].name : LIFTS[i.req.lift].name}` : i.desc;
+      let extra = '';
+      if (i.kind === 'lift' && !i.level) {
+        const inc = i.def.slopes.filter((s) => SLOPES[s].bundled).map((s) => SLOPES[s].name);
+        if (inc.length) extra = `<span class="tag">Piste offerte : ${esc(inc.join(', '))}</span>`;
+      }
+      if (!i.level && i.reqOk && i.def.appeal) extra += `<span class="tag">+${lv(i.def.appeal, 1)} attractivité</span>`;
+      if (!i.level && i.reqOk && i.kind === 'slope') extra += `<span class="tag">+${DIFF[i.def.diff].appeal} attractivité</span>`;
+      c.innerHTML = `<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${esc(sub)}</p>${extra}</span>${right}`;
+      c.addEventListener('click', () => { sfx('click'); this.select(i.kind, i.id); });
+      this._cardHover(c, i.kind, i.id);
+      body.append(c);
+    }
+    this.live = null;
+  }
+
+  // ─── massifs ───
+  _fillMassifs() {
+    const g = this.g;
+    const body = this.sheet.querySelector('.body');
+    body.innerHTML = '<div class="sec">🏔️ La montagne</div>';
+    for (const id in MASSIFS) {
+      const i = g.massifInfo(id);
+      const can = g.state.money >= i.cost;
+      const c = el('card massif' + (i.level ? ' own' : i.reqOk ? '' : ' locked'), '', 'button');
+      const right = i.level ? '<span class="price done">✔ À toi</span>' : i.reqOk ? `<span class="price num ${can ? '' : 'no'}">${fmtMoney(i.cost)}</span>` : '<span class="price no">🔒</span>';
+      c.innerHTML = `<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${esc(!i.level && !i.reqOk ? 'Nécessite : ' + i.need : i.desc)}</p>${i.reqOk && !i.level ? `<span class="tag">+${i.def.appeal} attractivité</span> <span class="tag">+${i.def.slopes} pistes</span> <span class="tag">+${i.def.skiers} skieurs</span>` : ''}</span>${right}`;
+      c.addEventListener('click', () => { sfx('click'); this.selectMassif(id); });
+      body.append(c);
+    }
+    this._fillDistricts(body);
+    this.live = null;
+  }
+
+  selectMassif(id) {
+    const g = this.g;
+    const i = g.massifInfo(id);
+    const M = i.def;
+    const top = Math.max(...M.peaks.map((p) => p[4]));
+    const mine = Object.values(LIFTS).filter((l) => l.massif === id || l.from === 'l' + id).length;
+    const runs = Object.values(SLOPES).filter((s) => s.lift === 'l' + id || LIFTS[s.lift]?.from === 'l' + id).length;
+    const rows = i.level
+      ? [['Remontées', mine], ['Pistes', runs], ['Attractivité', '+' + M.appeal], ['Skieurs en plus', '+' + M.skiers]]
+      : [['Altitude gagnée', `+${Math.round(top * 5)} m`], ['Attractivité', '+' + M.appeal], ['Pistes en plus', '+' + M.slopes], ['Remontées en plus', '+' + M.lifts], ['Skieurs en plus', '+' + M.skiers], ...(M.hub ? [['Offerts', M.liftName + ', ' + M.runName]] : [])];
+    let html = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><p class="desc">${esc(i.desc)}</p>
+      <div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+    if (i.level) html += M.hub ? '<button class="big orange" id="m-lift">🚠 Installer une remontée ici</button><button class="big alt" id="m-slope">✏️ Tracer une piste</button>' : '<button class="big alt" id="m-slope">✏️ Tracer une piste</button>';
+    else html += i.reqOk ? '<button class="big num" id="m-buy"></button>' : `<button class="big no">🔒 Nécessite : ${esc(i.need)}</button>`;
+    this._open(html + '</div>', 'info');
+    this.sel = { kind: 'massif', id };
+    if (!i.level) g.world.ghostMassif(id, true);
+    const [x, y, z, d] = M.view;
+    this.rig.flyTo(new THREE.Vector3(x, y * (i.level ? 0.9 : 0.6), z), d * (this.h > this.w ? 1.15 : 0.9), { az: x < -50 ? -0.25 : x > 50 ? 0.25 : 0.05, polar: 1.02, time: 1.5 });
+    const q = (s) => this.sheet.querySelector(s);
+    q('#m-buy')?.addEventListener('click', () => { if (!g.buyMassif(id)) this.live?.(); });
+    q('#m-lift')?.addEventListener('click', () => { sfx('click'); this.rig.target.set(M.hub[0], y, M.hub[1]); this.draw.startLift(); });
+    q('#m-slope')?.addEventListener('click', () => { sfx('click'); if (M.hub) this.rig.target.set(M.hub[0], y, M.hub[1]); this.draw.startSlope(); });
+    this.live = () => {
+      const b = q('#m-buy');
+      if (b) { b.textContent = `${M.hub ? 'Faire surgir' : 'Agrandir'} · ${fmtMoney(i.cost)}`; b.classList.toggle('no', g.state.money < i.cost); }
+    };
+    this.live();
+  }
+
+  // ─── fiche d'un élément ───
+  select(kind, id, stay = false) {
+    if (kind === 'massif') { this.selectMassif(id); return; }
+    const g = this.g;
+    const i = g.info(kind, id);
+    this.sel = { kind, id };
+    const W = g.world;
+    const lvl = i.level > 5 ? `<em class="goldlvl num">★ Niveau d’or ${i.level - 5}</em>` : [1, 2, 3, 4, 5].map((k) => `<i class="${k <= i.level ? 'on' : ''}"></i>`).join('');
+    const head = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}${i.level ? `<div class="lvl" role="img" aria-label="Niveau ${i.level} sur 5">${lvl}</div>` : ''}</h2><button class="close" aria-label="Fermer">✕</button></header>`;
+    let html = head + '<div class="body">';
+    html += `<p class="desc">${esc(i.desc)}</p>`;
+    if (!i.level) {
+      const rows = [];
+      const d = i.def;
+      if (kind === 'lift') {
+        const l = W.lifts[id];
+        rows.push(['Débit', `${Math.round(l.throughput(1))} skieurs/min`], ['Longueur', `${Math.round(l.up.length * 6)} m`], ['Dénivelé', `${Math.round((l.top.y - l.base.y) * 5)} m`]);
+        rows.push(['Pistes desservies', i.def.slopes.map((s) => SLOPES[s].name).join(', ')]);
+      }
+      if (d.slots) rows.push(['Places', lv(d.slots, 1)]);
+      if (d.capacity) rows.push([d.kind === 'lodging' ? 'Lits' : 'Visiteurs en plus', '+' + lv(d.capacity, 1)]);
+      if (d.price) rows.push(['Prix', fmtMoney(lv(d.price, 1))]);
+      rows.push(['Attractivité', '+' + (kind === 'slope' ? d.appealV ?? DIFF[d.diff].appeal : lv(d.appeal, 1))]);
+      rows.push(['Entretien / jour', fmtMoney(kind === 'slope' ? 8 * ECON.mult : lv(d.upkeep, 1))]);
+      html += `<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+      if (!i.reqOk) html += `<button class="big no">🔒 Nécessite : ${esc(LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '')}</button>`;
+      else html += `<button class="big num" id="s-buy"></button>${kind === 'plot' && !W.plots[id].plot.mountain ? '<button class="big alt" id="s-place">📍 Choisir un autre endroit</button>' : ''}`;
+    } else {
+      html += '<div class="grid num" id="s-live"></div>';
+      if (kind === 'plot' && i.def.kind === 'ticket') {
+        html += `<div class="stepper"><button id="p-" aria-label="Baisser le prix">−</button><div class="v num"><b id="p-v"></b><small id="p-h"></small></div><button id="p+" aria-label="Augmenter le prix">+</button></div>`;
+      }
+      if (i.upCost != null) {
+        html += `<div class="sec">${i.level >= 5 ? `★ Niveau d’or ${i.level - 4}` : `Niveau ${i.level + 1}`}</div><div class="box">${g.upgradeLines(kind, id).map(([a, b, c]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)} <span class="up">→ ${esc(c)}</span></b></div>`).join('')}${this._payback(kind, id, i)}</div>`;
+        html += '<button class="big num" id="s-up"></button>';
+      } else if (i.def.kind !== 'deco') html += '<button class="big alt">🏆 Niveau maximum</button>';
+      if (i.def.kind !== 'deco') html += this._ficheExtra(kind, id, i);
+      if (kind === 'slope') html += '<button class="big orange" id="s-ski">🎮 Skier cette piste</button>';
+      if (kind === 'lift') html += '<button class="big orange" id="s-draw">✏️ Tracer une piste d’ici</button>';
+      if (kind === 'plot' && !W.plots[id].plot.mountain) html += '<button class="big alt" id="s-move">📍 Déplacer</button>';
+      const why = g.sellBlock(kind, id);
+      html += why ? `<p class="desc center">🔒 ${esc(why)}</p>` : `<button class="big warn" id="s-del">Vendre · +${fmtMoney(g.sellValue(kind, id))}</button>`;
+    }
+    html += '</div>';
+    this._open(html, 'info');
+    if (!i.level) {
+      if (kind === 'slope') W.slopes[id].showGhost(true);
+      if (kind === 'lift') {
+        W.lifts[id].showGhost(true);
+        for (const s of LIFTS[id].slopes) if (SLOPES[s].bundled) W.slopes[s].showGhost(true);
+      }
+    }
+    const buy = this.sheet.querySelector('#s-buy');
+    const up = this.sheet.querySelector('#s-up');
+    this.sheet.querySelector('#s-ski')?.addEventListener('click', () => { sfx('click'); this.ski.start(id); });
+    this.sheet.querySelector('#s-draw')?.addEventListener('click', () => { sfx('click'); this.draw.startSlope(id); });
+    const del = this.sheet.querySelector('#s-del');
+    if (del) del.addEventListener('click', () => {
+      if (!del.dataset.ok) { sfx('click'); del.dataset.ok = 1; del.textContent = `Confirmer la vente · +${fmtMoney(g.sellValue(kind, id))}`; return; }
+      if (g.sell(kind, id)) this.closeSheet();
+    });
+    this.sheet.querySelector('#s-move')?.addEventListener('click', () => { sfx('click'); this.place.start(W.plots[id].type, id); });
+    this.sheet.querySelector('#s-place')?.addEventListener('click', () => { sfx('click'); const e = W.plots[id]; this.place.start(e.type, null, { x: e.pos.x, z: e.pos.z, rot: e.rot }); });
+    if (kind === 'plot' && !i.level) W.plots[id].showGhost(true);
+    if (buy) buy.addEventListener('click', () => g.buy(kind, id));
+    if (up) up.addEventListener('click', () => g.upgrade(kind, id));
+    const fiche = i.level && i.def.kind !== 'deco' ? this._bindFiche(kind, id) : null;
+    const pm = this.sheet.querySelector('#p-');
+    if (pm) {
+      const step = (d) => { sfx('click'); g.setTicketPrice(g.state.ticketPrice + d * Math.max(1, Math.round(g.fairPrice() / 60))); this.live(); };
+      this._hold(pm, () => step(-1));
+      this._hold(this.sheet.querySelector('#p\\+'), () => step(1));
+    }
+    this.live = () => {
+      const S = g.state;
+      fiche?.();
+      if (buy) { buy.className = 'big num' + (S.money >= i.cost ? '' : ' no'); buy.textContent = i.cost ? `Construire · ${fmtMoney(i.cost)}` : 'Ouvrir gratuitement'; }
+      if (up) { up.className = 'big num' + (S.money >= i.upCost ? '' : ' no'); up.textContent = `Améliorer · ${fmtMoney(i.upCost)}`; }
+      const live = this.sheet.querySelector('#s-live');
+      if (live) live.innerHTML = this._liveCells(kind, id, i).map(([a, b]) => `<div><b>${b}</b><small>${a}</small></div>`).join('');
+      const pv = this.sheet.querySelector('#p-v');
+      if (pv) {
+        pv.textContent = fmtMoney(S.ticketPrice);
+        const r = S.ticketPrice / g.fairPrice();
+        const h = this.sheet.querySelector('#p-h');
+        h.textContent = r < 0.75 ? 'Très bon marché : la foule arrive' : r < 0.98 ? 'Prix attractif' : r < 1.12 ? 'Prix juste' : r < 1.35 ? 'Un peu cher' : 'Trop cher, on fuit !';
+        h.className = r < 1.12 ? 'good' : r < 1.35 ? 'meh' : 'badc';
+      }
+    };
+    this.live();
+    if (!stay) this._focus(kind, id);
+  }
+
+  _liveCells(kind, id, i) {
+    const g = this.g, W = g.world;
+    if (kind === 'lift') {
+      const l = W.lifts[id];
+      return [['En file', l.queue.length], ['À bord', l.riderCount], ['Montées auj.', l.servedToday]];
+    }
+    if (kind === 'slope') {
+      const s = W.slopes[id];
+      return [['Skieurs', s.skiers], ['Descentes auj.', s.ridesToday || 0], ['Difficulté', DIFF[i.def.diff].label]];
+    }
+    const f = g.facilities[id];
+    if (f) return [['En file', f.queue.length], ['Clients auj.', f.today.clients], f.def.price || f.kind === 'ticket' ? ['Recettes auj.', fmtMoney(f.today.revenue)] : ['Places', f.slots.length]];
+    if (i.def.kind === 'lodging') return [['Lits', g.beds(id)], ['Réservés', g.reserved[id] || 0], ['Prix / nuit', fmtMoney(g.nightPrice(id))]];
+    if (i.def.kind === 'parking') return [['Visiteurs', g.sim.count], ['Capacité', g.capacity()], ['Refusés auj.', g.state.today.refused]];
+    return [['Attractivité', '+' + gx(i.def.appeal, i.level)], ['Entretien', fmtMoney(g.upkeepOf('plot', id))], ['Niveau', i.level]];
+  }
+
+  _hold(b, fn) {
+    let t = null, iv = null;
+    const stop = () => { clearTimeout(t); clearInterval(iv); };
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); fn(); t = setTimeout(() => { iv = setInterval(fn, 80); }, 380); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+  }
+
+  // ─── objectifs ───
+  openGoals() {
+    const S = this.g.state;
+    const done = (o) => S.objectives.includes(o.id);
+    const list = [...OBJECTIVES.filter((o) => !done(o)), ...OBJECTIVES.filter(done)];
+    this._open(`<header><span class="ico">🎯</span><h2>Objectifs · ${S.objectives.length}/${OBJECTIVES.length}</h2><button class="close" aria-label="Fermer">✕</button></header>
+      <div class="body"><div class="sec">Défis du jour</div>${this._questHtml()}<div class="sec">Objectifs de la station</div>${list.map((o) => `<div class="card ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtMoney(o.reward)}</span></div>`).join('')}</div>`, 'goals');
+  }
+
+  // ─── bilan ───
+  openStats() {
+    const g = this.g, S = g.state;
+    this._open('<header><span class="ico">📊</span><h2>Bilan de la station</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><div id="st"></div></div>', 'stats');
+    let last = '';
+    this.live = () => {
+      const rev = Object.entries(S.today.revenue).sort((a, b) => b[1] - a[1]);
+      const tot = rev.reduce((a, b) => a + b[1], 0);
+      const sat = S.today.satN ? Math.round(S.today.satSum / S.today.satN) : null;
+      const html = `
+        <div class="grid num"><div><b>⭐ ${S.rating.toFixed(2).replace('.', ',')}</b><small>Note</small></div><div><b>${Math.round(g.appeal())}</b><small>Attractivité</small></div><div><b>${fmtMoney(g.fairPrice())}</b><small>Forfait juste</small></div></div>
+        <div class="grid num"><div><b>${S.today.visitors}</b><small>Visiteurs auj.</small></div><div><b>${sat == null ? '–' : sat + ' %'}</b><small>Satisfaction</small></div><div><b>${S.today.refused}</b><small>Refusés (complet)</small></div></div>
+        <div class="rankbox"><b>Niveau ${S.level} · ${g.rank()}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><small>${Math.floor(S.xp)} / ${xpFor(S.level)} XP</small></div>
+        <div class="sec">Recettes du jour</div>
+        <div class="box">${rev.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtMoney(n)}</b></div>`).join('') || '<div class="kv"><span>Pas encore de recettes</span></div>'}
+          <div class="kv"><span>🔧 Entretien (prélevé à 19:00)</span><b class="num">-${fmtMoney(g.upkeep())}</b></div>
+          <div class="kv total"><span>Total</span><b class="num">${fmtMoney(tot - g.upkeep())}</b></div></div>
+        <div class="sec">📣 Publicité</div>${this._campHtml()}
+        <div class="sec">Bénéfice des derniers jours</div>${this._chart()}
+        <div class="sec">Records</div>
+        <div class="box"><div class="kv"><span>Meilleur bénéfice</span><b class="num">${fmtMoney(S.totals.bestProfit)}</b></div><div class="kv"><span>Visiteurs en un jour</span><b class="num">${S.totals.bestVisitors}</b></div><div class="kv"><span>Visiteurs au total</span><b class="num">${S.totals.visitors}</b></div></div>`;
+      if (html !== last) {
+        last = html;
+        this.sheet.querySelector('#st').innerHTML = html;
+        this.sheet.querySelectorAll('[data-camp]').forEach((b) => b.addEventListener('click', () => { if (g.startCamp(b.dataset.camp)) this.banner('PUBLICITÉ LANCÉE', 'Les visiteurs arrivent !', '📣', 'gold'); this.live?.(); }));
+      }
+    };
+    this.live();
+  }
+
+  _chart() {
+    const h = this.g.state.history.slice(-10);
+    if (!h.length) return '<p class="desc">Le premier bilan tombe ce soir à 19:00.</p>';
+    const max = Math.max(...h.map((d) => Math.abs(d.profit)), 1);
+    const W = 340, H = 130, n = h.length, bw = Math.min(26, (W / n) * 0.62);
+    const bars = h.map((d, i) => {
+      const x = ((i + 0.5) * W) / n;
+      const bh = Math.max(2, (Math.abs(d.profit) / max) * 84);
+      return `<rect x="${x - bw / 2}" y="${104 - bh}" width="${bw}" height="${bh}" rx="5" fill="${d.profit >= 0 ? '#1f9d57' : '#d8443a'}"/><text x="${x}" y="${98 - bh}" font-size="10" font-weight="700" text-anchor="middle" fill="#14233d">${d.profit >= 1000 || d.profit <= -1000 ? (d.profit / 1000).toFixed(1).replace('.', ',') + 'k' : Math.round(d.profit)}</text><text x="${x}" y="122" font-size="10" text-anchor="middle" fill="#5a6b86">J${d.day}</text>`;
+    }).join('');
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Bénéfice par jour">${bars}</svg>`;
+  }
+
+  // ─── réglages ───
+  openSettings() {
+    const S = this.g.state;
+    this._open(`<header><span class="ico">⚙️</span><h2>Réglages</h2><button class="close" aria-label="Fermer">✕</button></header>
+      <div class="body">
+        <div class="sec">Nom de la station</div>
+        <input class="field" id="o-name" maxlength="14" value="${esc(S.name)}" autocomplete="off" enterkeyhint="done" />
+        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div>
+        ${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
+        <div class="sec">Commandes</div>
+        <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div>
+        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}
+      </div>`, 'settings');
+    const q = (id) => this.sheet.querySelector('#' + id);
+    const ui = () => {
+      q('o-sound').textContent = S.settings.sound ? '🔊 Son activé' : '🔇 Son coupé';
+      q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
+      q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
+      if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
+    };
+    ui();
+    q('o-sound').addEventListener('click', () => { S.settings.sound = !S.settings.sound; setSound(S.settings.sound); sfx('click'); ui(); });
+    q('o-music').addEventListener('click', () => { S.settings.music = !S.settings.music; setMusic(S.settings.music); sfx('click'); ui(); });
+    q('o-q').addEventListener('click', () => { S.settings.quality = S.settings.quality === 'high' ? 'low' : 'high'; this.onQuality?.(); sfx('click'); ui(); });
+    q('o-v')?.addEventListener('click', () => { S.settings.haptics = !S.settings.haptics; setHaptics(S.settings.haptics); sfx('click'); ui(); });
+    q('o-name').addEventListener('change', (e) => {
+      S.name = e.target.value.trim() || 'Valneige';
+      this.g.world.setName(S.name);
+      this.g.save();
+      e.target.blur();
+    });
+    let armed = false;
+    q('o-reset').addEventListener('click', (e) => {
+      if (!armed) { armed = true; e.target.textContent = 'Tout effacer ? Touche encore pour confirmer'; return; }
+      this.g.reset();
+    });
+    let armed2 = false;
+    q('o-all')?.addEventListener('click', (e) => {
+      if (!armed2) { armed2 = true; e.target.textContent = 'Vraiment tout effacer ? Touche encore'; return; }
+      this.g.noSave = true;
+      Promise.all([META_KEY, ...ORDER.map(saveKey)].map(clearSave)).finally(() => location.reload());
+    });
+  }
+
+  // ─── modales ───
+  _modal(html) {
+    this.modal.innerHTML = `<div class="panel">${html}</div>`;
+    this.modal.classList.add('open');
+    this.modal.querySelector('.ok').addEventListener('click', () => { sfx('click'); this.modal.classList.remove('open'); });
+  }
+
+  report(r) {
+    const rows = Object.entries(r.breakdown).filter(([k]) => k !== 'bonus').sort((a, b) => b[1] - a[1]);
+    this._modal(`
+      <h2>${r.best ? '🏆' : '🌙'} Bilan du jour ${r.day}</h2>
+      <p class="sub">« ${esc(r.praise)} »</p>
+      <div class="grid num"><div><b>${r.visitors}</b><small>Visiteurs</small></div><div><b>${r.sat} %</b><small>Satisfaction</small></div><div><b>⭐ ${r.rating.toFixed(1).replace('.', ',')}</b><small>Note</small></div></div>
+      <div class="box">${rows.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtMoney(n)}</b></div>`).join('')}
+        <div class="kv"><span>🔧 Entretien</span><b class="num">-${fmtMoney(r.upkeep)}</b></div>
+        <div class="kv total"><span>Bénéfice</span><b class="num ${r.profit >= 0 ? 'good' : 'badc'}">${fmtMoney(r.profit)}</b></div></div>
+      ${r.refused > 3 ? `<div class="quote"><span>🅿️</span><div>${r.refused} visiteurs refusés, la station était pleine.<em>Construis ou agrandis le parking</em></div></div>` : ''}
+      ${r.complaints.map((c) => `<div class="quote"><span>💬</span><div>${esc(c.text)}<em>${esc(c.tip)} (${c.n} avis)</em></div></div>`).join('')}
+      <button class="big ok">Jour suivant</button>`);
+  }
+
+  welcome() {
+    const g = this.g;
+    if (g.offline) {
+      const h = Math.floor(g.offline.secs / 3600), m = Math.floor((g.offline.secs % 3600) / 60);
+      this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);
+    } else if (!g.state.intro) {
+      g.state.intro = true;
+      setTimeout(() => this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
+        <div class="box">
+          <div class="kv"><span>🎟️ Vends des forfaits</span><b>+ de skieurs</b></div>
+          <div class="kv"><span>⬆️ Touche un bâtiment</span><b>Améliorer</b></div>
+          <div class="kv"><span>✏️ Trace tes pistes</span><b>Au doigt</b></div>
+          <div class="kv"><span>🎮 Skie-les toi-même</span><b>Médailles</b></div>
+          <div class="kv"><span>🏗️ Construis</span><b>Chalets, télécabine</b></div>
+          <div class="kv"><span>⭐ Soigne la note</span><b>+ de monde, + cher</b></div>
+          ${isIOS && !standalone ? '<div class="kv"><span>📲 Plein écran</span><b>Partager → Écran d’accueil</b></div>' : ''}
+        </div><button class="big ok">C’est parti</button>`), 3400);
+    }
+  }
+}
+
+installMenus(HUD);
+export { BUILDINGS };

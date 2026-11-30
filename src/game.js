@@ -1,0 +1,1081 @@
+import {
+  BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, DIFF, FUN, OBJECTIVES, WEATHERS, SLOPE_LEVELS, LIFT_TYPES,
+  T_ARRIVE, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_END, T_MORNING, SEC_PER_MIN_DAY, SEC_PER_MIN_NIGHT,
+  START_MONEY, START_TICKET, BASE_CAPACITY, lv, gx, slopeQ, goldCost, MAX_LEVEL, ECON, THEME, DISTRICTS, TOWN, FOOT, STYLES, LIFT_KITS, LIFT_NAMES, PISTE_NAMES, MAX_SLOPES, MAX_LIFTS, RANKS, xpFor, diffOf,
+} from './config.js';
+import { Facility } from './sim/facility.js';
+import { VisitorSim } from './sim/visitors.js';
+import { clamp, lerp, pick, weightedPick, rand, fmtMoney } from './util.js';
+import { heightAt } from './world/terrain.js';
+import { storeSave, clearSave } from './native.js';
+import { meta, saveMeta, saveKey, talent } from './meta.js';
+import { CAMPAIGNS, newQuests, questDef } from './progress.js';
+import { smoothRun } from './world/router.js';
+import { GroundPath } from './world/paths.js';
+import { PlotEntity } from './world/world.js';
+import { placeError } from './place.js';
+
+const OPT0 = {};
+const MAX_VISITORS = 340;
+export const REV_LABEL = {
+  forfaits: '🎟️ Forfaits', restauration: '🍽️ Bars & restaurants', location: '🎿 Location', ecole: '🧑‍🏫 École de ski', loisirs: '🎳 Loisirs', commerce: '🛍️ Boutiques', spa: '♨️ Spa', hebergement: '🛏️ Hébergement', bonus: '🎯 Objectifs', parking: '🅿️ Parking & services', filiales: '🌍 Autres stations',
+};
+
+const COMPLAINTS = {
+  queue: ['Trop d’attente aux remontées…', 'Améliore ou ajoute une remontée'],
+  wait: ['On attend partout, c’est long !', 'Agrandis bar et restaurants'],
+  waitTicket: ['La file à la billetterie est interminable.', 'Ajoute des guichets'],
+  toilet: ['Impossible de trouver des toilettes libres !', 'Améliore les toilettes'],
+  food: ['Rien à manger, on meurt de faim.', 'Ouvre plus de restauration'],
+  rental: ['Pas de location de skis ? On est repartis.', 'Construis la location de skis'],
+  price: ['Le forfait est beaucoup trop cher.', 'Baisse le prix du forfait'],
+  priceF: ['Les prix des services sont abusifs.', 'Baisse les prix dans la fiche du bâtiment'],
+  crowd: ['Les pistes sont bondées.', 'Ouvre de nouvelles pistes'],
+  safety: ['Je suis tombé et personne n’est venu.', 'Construis un poste de secours'],
+  lodging: ['Plus une chambre de libre !', 'Construis chalets ou hôtel'],
+};
+
+function newDay() {
+  return { visitors: 0, refused: 0, revenue: {}, q: {}, tickets: 0, satSum: 0, satN: 0, complaints: {}, peak: 0, guests: 0 };
+}
+
+function freshState() {
+  return {
+    v: 1, name: ECON.name, money: Math.round(START_MONEY * ECON.mult * ECON.hard * (ECON.mult > 1 ? 2 : 1)), day: 1, minutes: T_ARRIVE - 15, speed: 1, ticketPrice: START_TICKET * ECON.mult, rating: 2.6,
+    weather: 'sun', nextWeather: 'cloud', powder: false,
+    plots: {}, lifts: {}, slopes: {}, guests: {}, today: newDay(), history: [],
+    totals: { visitors: 0, earned: 0, bestProfit: 0, bestVisitors: 0, bestRides: 0 },
+    objectives: [], opt: {}, hist: {}, risk: {}, camp: null, quests: null, custom: { slopes: [], lifts: [], plots: [], n: 0 }, place: {}, districts: {}, massifs: {}, xp: 0, level: 1, ski: {}, flags: {}, boost: 0, settings: { sound: true, music: true, haptics: true, quality: 'high' }, savedAt: Date.now(), closed: false, intro: false,
+  };
+}
+
+export class Game {
+  constructor(world) {
+    this.world = world;
+    this.mult = ECON.mult;
+    this.key = saveKey(ECON.id);
+    this.handlers = {};
+    this.facilities = {};
+    this.reserved = {};
+    this.state = freshState();
+    this.hadSave = false;
+    this.load();
+    this._restore();
+    this.sim = new VisitorSim(this);
+    this._afterLoad();
+    this._objT = 0;
+    this._saveT = 0;
+    this.incomeWindow = [];
+  }
+
+  // ────────── évènements ──────────
+  on(ev, fn) { (this.handlers[ev] ||= []).push(fn); }
+  emit(ev, ...a) { for (const f of this.handlers[ev] || []) f(...a); }
+  toast(msg, icon = '', kind = '') { this.emit('toast', msg, icon, kind); }
+  bubble(v, e) { this.emit('bubble', v, e); }
+  complain(k) { const c = this.state.today.complaints; c[k] = (c[k] || 0) + 1; }
+
+  // ────────── sauvegarde ──────────
+  load() {
+    try {
+      const raw = localStorage.getItem(this.key);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.v !== 1) return;
+      this.state = { ...freshState(), ...s, today: { ...newDay(), ...s.today }, settings: { ...freshState().settings, ...s.settings }, totals: { ...freshState().totals, ...s.totals }, custom: { ...freshState().custom, ...s.custom } };
+      this.hadSave = true;
+    } catch { /* sauvegarde illisible : nouvelle partie */ }
+  }
+
+  save() {
+    if (this.noSave) return;
+    this.state.savedAt = Date.now();
+    storeSave(this.key, JSON.stringify(this.state));
+  }
+
+  reset() {
+    this.noSave = true;
+    clearSave(this.key).finally(() => location.reload());
+  }
+
+  _restore() {
+    const S = this.state;
+    if (!this.hadSave) {
+      for (const p of PLOTS) if (p.start) S.plots[p.id] = 1;
+      for (const id in LIFTS) if (LIFTS[id].start) S.lifts[id] = 1;
+      for (const id in SLOPES) if (SLOPES[id].start) S.slopes[id] = 1;
+    }
+    const W = this.world;
+    for (const id in DISTRICTS) if (S.districts[id]) W.openDistrict(id);
+    for (const id in S.place) if (W.plots[id]) { const p = S.place[id]; W.prepare(W.plots[id].type, p.x, p.z, p.rot); W.plots[id].moveTo(p.x, p.z, p.rot); }
+    for (const p of S.custom.plots) { W.prepare(p.type, p.x, p.z, p.rot); this._addPlot(p); }
+    for (const id in MASSIFS) if (S.massifs[id]) W.raiseMassif(id, true, () => this._openHub(id));
+    for (const d of S.custom.lifts) { LIFTS[d.id] = d; d.slopes = []; W.addLift(d.id); }
+    for (const d of S.custom.slopes) { this._registerSlope(d); W.addSlope(d.id); }
+    for (const id in S.slopes) { W.slopes[id].build(S.slopes[id], true); W.nature.clear('slope:' + id, true); }
+    for (const id in S.lifts) { W.lifts[id].build(S.lifts[id], true); W.nature.clear('lift:' + id, true); }
+    for (const id in S.plots) { W.plots[id].setLevel(S.plots[id], true); this._addFacility(id); }
+    this.refreshMarkers();
+    W.refreshCannons();
+    W.setName(S.name);
+  }
+
+  /** recettes gagnées pendant l'absence (jeu fermé ou en arrière-plan). */
+  awayGains(secs) {
+    const S = this.state;
+    const last = S.history[S.history.length - 1];
+    secs = clamp(secs, 0, 4 * 3600);
+    this.offline = null;
+    if (!last || last.profit <= 0 || secs <= 120) return false;
+    const gain = Math.round((last.profit / 330) * secs * 0.05 * (1 + 0.3 * talent('nuit')));
+    if (gain <= 10) return false;
+    S.money += gain;
+    this.offline = { gain, secs };
+    return true;
+  }
+
+  _afterLoad() {
+    const S = this.state;
+    for (const k in S.opt) this.applyOpt(...k.split(':'));
+    this._applyTalents();
+    S.quests ||= newQuests(this);
+    if (!this.hadSave) return;
+    this.awayGains((Date.now() - S.savedAt) / 1000);
+    // repeuple la station si on revient en pleine journée
+    if (S.minutes > T_OPEN && S.minutes < T_CLOSE - 60) {
+      const n = Math.min(this.capacity() * 0.6, 8 + this.arrivalRate() * 110, 160);
+      const lifts = Object.values(this.world.lifts).filter((l) => l.built);
+      for (let i = 0; i < n; i++) {
+        const v = this.sim.spawn();
+        if (!v) break;
+        S.today.visitors--;
+        S.totals.visitors--;
+        v.hasTicket = v.hasGear = true;
+        v.zone = 'snow';
+        const l = pick(lifts.filter((x) => !x.def.from && !x.def.at));
+        v.pos.set(l.base.x + rand(-16, 16), 0, rand(34, 41));
+        v.pos.y = heightAt(v.pos.x, v.pos.z);
+      }
+    }
+    for (const id in S.guests) this._queueMorning(id, S.minutes < T_ARRIVE ? S.guests[id] : 0);
+  }
+
+  _registerSlope(d) {
+    SLOPES[d.id] = d;
+    const L = LIFTS[d.lift];
+    if (L && !L.slopes.includes(d.id)) L.slopes.push(d.id);
+  }
+
+  // ────────── tracé libre ──────────
+  customCount(kind) { return this.state.custom[kind].length; }
+  freeName(list, used) {
+    const free = list.filter((n) => !used.includes(n));
+    return free.length ? pick(free) : `${pick(list)} ${this.state.custom.n + 1}`;
+  }
+  maxSlopes() { return MAX_SLOPES + this.ownedMassifs().reduce((a, m) => a + m.slopes, 0); }
+  maxLifts() { return MAX_LIFTS + this.ownedMassifs().reduce((a, m) => a + m.lifts, 0); }
+  ownedMassifs() { return Object.keys(this.state.massifs).map((id) => MASSIFS[id]); }
+
+  // ────────── massifs ──────────
+  massifInfo(id) {
+    const M = MASSIFS[id];
+    const reqOk = this.reqOk(M.req);
+    const need = reqOk ? '' : M.req.massif ? MASSIFS[M.req.massif].name : LIFTS[M.req.lift].name;
+    return { kind: 'massif', id, def: M, name: M.name, icon: M.icon, desc: M.desc, level: this.state.massifs[id] ? 1 : 0, max: 1, cost: Math.round(M.cost * this.disc()), req: M.req, reqOk, need, upCost: null };
+  }
+
+  buyMassif(id) {
+    const S = this.state;
+    const i = this.massifInfo(id);
+    if (i.level || this.world.growing) return false;
+    if (!i.reqOk) { this.emit('sfx', 'error'); this.toast(`Nécessite : ${i.need}`, '🔒', 'bad'); return false; }
+    if (S.money < i.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.cost - S.money)}`, '💰', 'bad'); return false; }
+    S.money -= i.cost;
+    S.massifs[id] = { at: S.day };
+    this.save();
+    this.emit('sfx', 'quake');
+    this.emit('massif', id);
+    this.world.raiseMassif(id, false, () => {
+      this._openHub(id);
+      this._applyTalents();
+      this.count('built');
+      this.addXp(30 + this._sq(i.cost) * 1.2);
+      this.refreshMarkers();
+      this.emit('sfx', 'level');
+      this.emit('massifDone', id);
+      this.checkObjectives();
+      this.save();
+    });
+    return true;
+  }
+
+  /** plateau d'altitude : téléphérique d'accès, piste de retour, emplacement de refuge */
+  _openHub(id) {
+    const M = MASSIFS[id], S = this.state, W = this.world;
+    const live = !!this.sim;
+    if (!M.hub) return;
+    const lid = 'l' + id, sid = 's' + id, pid = 'r' + id;
+    const e = ECON.mult * ECON.hard;
+    const k = M.cost / e / 60000;
+    LIFTS[lid] = {
+      name: M.liftName, type: 'telepherique', icon: '🚡', desc: `Relie ${M.from ? 'le plateau voisin' : 'le village'} au plateau : ${M.name}. Installe ensuite tes remontées depuis le plateau !`,
+      base: M.base, top: M.hub, from: M.from, cost: M.cost, slopes: [sid], color: M.color, massif: id,
+      T: { speed: [15, 16.5, 18, 20, 22], capacity: [40, 55, 70, 90, 110], dwell: [8, 7, 6.5, 6, 5.5] },
+      upgrade: [0.35, 0.8, 1.6, 3].map((x) => Math.round((x * 45000 * e * Math.sqrt(k)) / 500) * 500), appeal: [26, 31, 37, 45, 55], upkeep: [700, 850, 1050, 1300, 1600].map((x) => x * ECON.mult),
+    };
+    W.addLift(lid);
+    // piste de retour : calculée une fois, puis mémorisée dans la sauvegarde
+    const rec = S.massifs[id];
+    const l = W.lifts[lid];
+    if (!rec.pts) {
+      const run = W.findDescent(M.hub[0], M.hub[1] + (M.to ? -10 : 10), { to: M.to }) || [[M.hub[0], M.hub[1] + 10], [M.hub[0] * 0.8, -200], [M.hub[0] * 0.5, 38]];
+      rec.pts = smoothRun([[M.hub[0], M.hub[1] + (M.to ? -8 : 9)], ...run.slice(2)], 12, 6).map(([x, z]) => [+x.toFixed(1), +z.toFixed(1)]);
+    }
+    const p = new GroundPath(rec.pts);
+    let flat = 0;
+    for (let i = 1; i < p.n; i++) flat += Math.hypot(p.x[i] - p.x[i - 1], p.z[i] - p.z[i - 1]);
+    const diff = diffOf(p.drop, flat);
+    SLOPES[sid] = {
+      name: M.runName, diff, lift: lid, to: M.to, bundled: true, cost: 0, width: 13, appealV: Math.round(DIFF[diff].appeal * 1.5),
+      upgrade: [0.12, 0.3, 0.65, 1.3].map((x) => Math.round((x * 45000 * e * Math.sqrt(k)) / 500) * 500), pts: rec.pts,
+    };
+    W.addSlope(sid);
+    if (!PLOTS.some((x) => x.id === pid)) PLOTS.push({ id: pid, type: 'refuge', x: M.refuge[0], z: M.refuge[1], face: 1, mountain: lid, name: M.refugeName, mul: Math.sqrt(k) });
+    W.plots[pid] = new PlotEntity(W, PLOTS.find((x) => x.id === pid));
+    S.lifts[lid] ||= 1;
+    S.slopes[sid] ||= 1;
+    if (!live) return; // chargement : _restore construit tout
+    this.sim.bindLift(lid);
+    l.build(1, false);
+    W.nature.clear('lift:' + lid);
+    this._openSlope(sid);
+    this.emit('created', 'lift', lid);
+    this.emit('created', 'slope', sid);
+    this.emit('created', 'plot', pid);
+  }
+
+  pisteName() { return this.freeName(PISTE_NAMES, Object.values(SLOPES).map((s) => s.name)); }
+
+  slopeQuote(path, style) {
+    let flat = 0;
+    for (let i = 1; i < path.n; i++) flat += Math.hypot(path.x[i] - path.x[i - 1], path.z[i] - path.z[i - 1]);
+    const diff = diffOf(path.drop, flat);
+    const rate = { green: 8, blue: 11, red: 15, black: 20, extreme: 28 }[diff];
+    const cost = Math.round((path.length * rate * STYLES[style].mul * (1 + 0.1 * this.customCount('slopes')) * this.disc() * ECON.mult * ECON.hard) / 50) * 50;
+    const appeal = Math.round(DIFF[diff].appeal * clamp(path.length / 170, 0.5, 1.35)) + STYLES[style].appeal;
+    return { diff, cost, appeal, length: path.length, drop: path.drop };
+  }
+
+  buildCustomSlope({ name, lift, to, join, pts, style, width, quote }) {
+    const S = this.state;
+    if (this.customCount('slopes') >= this.maxSlopes()) { this.toast('Nombre maximum de pistes atteint', '🚫', 'bad'); return null; }
+    if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
+    S.money -= quote.cost;
+    const id = 'c' + ++S.custom.n;
+    const u = quote.cost;
+    const d = {
+      id, custom: true, name, diff: quote.diff, style, lift, to: to || undefined, join: join || undefined, cost: quote.cost, width, appealV: quote.appeal,
+      upgrade: [0.5, 1.3, 2.8, 6].map((k) => Math.round((u * k) / 50) * 50), pts: pts.map(([x, z]) => [+x.toFixed(1), +z.toFixed(1)]),
+    };
+    S.custom.slopes.push(d);
+    this._registerSlope(d);
+    this.world.addSlope(id);
+    this._openSlope(id);
+    this.count('built');
+    this.addXp(14 + this._sq(quote.cost) * 0.9);
+    S.flags.drew = true;
+    this.emit('sfx', 'build');
+    this.emit('created', 'slope', id);
+    this.emit('built', 'slope', id);
+    this.checkObjectives();
+    this.save();
+    return id;
+  }
+
+  liftQuote(type, base, top) {
+    const K = LIFT_KITS[type];
+    const len = Math.hypot(top.x - base.x, top.z - base.z);
+    const cost = Math.round((K.base + len * K.perUnit) * (1 + 0.22 * this.customCount('lifts')) * this.disc() / 100) * 100;
+    const err = len > K.max ? `Trop long pour un ${K.label.toLowerCase()}` : len < 34 ? 'Trop court' : top.y - base.y < 7 ? 'Le sommet doit être plus haut' : null;
+    return { cost, len, drop: top.y - base.y, err };
+  }
+
+  buildCustomLift({ type, base, top, from, at, quote }) {
+    const S = this.state;
+    if (this.customCount('lifts') >= this.maxLifts()) { this.toast('Nombre maximum de remontées atteint', '🚫', 'bad'); return null; }
+    if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
+    S.money -= quote.cost;
+    const K = LIFT_KITS[type];
+    const id = 'l' + ++S.custom.n;
+    const d = {
+      id, custom: true, name: `${K.label} ${this.freeName(LIFT_NAMES, Object.values(LIFTS).map((l) => l.name.split(' ').slice(1).join(' ')))}`,
+      type, icon: K.icon, desc: `${K.label} installé par tes soins. Trace des pistes depuis son sommet !`,
+      base: [+base.x.toFixed(1), +base.z.toFixed(1)], top: [+top.x.toFixed(1), +top.z.toFixed(1)], from: from || undefined, at: at || undefined, cost: quote.cost, slopes: [],
+      upgrade: [0.75, 2, 4.5, 10].map((k) => Math.round((quote.cost * k) / 100) * 100), appeal: K.appeal, upkeep: K.upkeep, color: K.color,
+    };
+    S.custom.lifts.push(d);
+    LIFTS[id] = d;
+    this.world.addLift(id);
+    this.sim.bindLift(id);
+    S.lifts[id] = 1;
+    this.world.lifts[id].build(1, false);
+    this.world.nature.clear('lift:' + id);
+    this.applyOpt('lift', id);
+    this.count('built');
+    this.addXp(20 + this._sq(quote.cost) * 1.1);
+    this.emit('sfx', 'build');
+    this.emit('created', 'lift', id);
+    this.emit('built', 'lift', id);
+    this.checkObjectives();
+    this.save();
+    return id;
+  }
+
+  // ────────── expérience ──────────
+  addXp(n) {
+    const S = this.state;
+    S.xp += n * (1 + 0.07 * talent('savoir'));
+    let up = 0;
+    while (S.xp >= xpFor(S.level)) {
+      S.xp -= xpFor(S.level);
+      S.level++;
+      up++;
+    }
+    if (up) {
+      const gift = Math.round((300 * ECON.mult * Math.pow(S.level, 1.45)) / 50) * 50;
+      meta.points += up + (S.level % 5 === 0 ? 1 : 0);
+      saveMeta();
+      this.earn('bonus', gift);
+      this.emit('levelup', S.level, this.rank(), gift);
+      this.emit('sfx', 'level');
+      this.save();
+    }
+  }
+  rank(level = this.state.level) { return RANKS[Math.min(RANKS.length - 1, Math.floor((level - 1) / 2))]; }
+
+  _addFacility(id) {
+    const e = this.world.plots[id];
+    const k = e.def.kind;
+    if (['ticket', 'food', 'toilet', 'rental', 'school', 'spa', 'fun', 'shop'].includes(k)) {
+      if (this.facilities[id]) this.facilities[id].refresh();
+      else this.facilities[id] = new Facility(e);
+    }
+  }
+
+  refreshMarkers() {
+    for (const p of PLOTS) {
+      const free = !this.state.plots[p.id] && this.reqOk(BUILDINGS[p.type].req);
+      this.world.plots[p.id].showMarker(free && (!!p.mountain || !placeError(this, p.type, p.x, p.z, this.world.plots[p.id].rot, p.id)));
+    }
+  }
+
+  // ────────── ville ──────────
+  townRects() { return [...TOWN, ...Object.keys(this.state.districts).flatMap((id) => DISTRICTS[id].rects)]; }
+  idsOf(type) { return PLOTS.filter((p) => p.type === type && this.state.plots[p.id]).map((p) => p.id); }
+  bestLevel(type) { return this.idsOf(type).reduce((a, id) => Math.max(a, this.opt('plot', id).closed ? 0 : this.state.plots[id]), 0); }
+  /** établissement ouvert le moins chargé d'un type de service */
+  best(kind) {
+    let b = null, bw = 1e9;
+    for (const id in this.facilities) {
+      const f = this.facilities[id];
+      if (f.kind !== kind || f.closed || f.mountain) continue;
+      const w = f.estWait + f.queue.length * 0.4;
+      if (w < bw) { bw = w; b = f; }
+    }
+    return b;
+  }
+  typeInfo(type) {
+    const d = BUILDINGS[type], n = this.idsOf(type).length;
+    const lot = PLOTS.find((p) => p.type === type && !p.mountain && !this.state.plots[p.id] && !p.custom);
+    const mul = d.kind === 'deco' ? 1 + 0.06 * n : 1 + 0.5 * n;
+    return { type, def: d, name: d.name, icon: d.icon, desc: d.desc, count: n, mul, cost: Math.round((d.cost || (n ? d.upgrade[0] * 2.5 : 0)) * mul * this.disc()), reqOk: this.reqOk(d.req), req: d.req, lot: lot || null };
+  }
+  _addPlot(p) {
+    const q = { ...p, custom: true, face: 1 };
+    PLOTS.push(q);
+    this.world.plots[p.id] = new PlotEntity(this.world, q);
+    return q;
+  }
+  buyPlaced(type, x, z, rot) {
+    const S = this.state, W = this.world, i = this.typeInfo(type);
+    if (!i.reqOk || S.money < i.cost || placeError(this, type, x, z, rot)) { this.emit('sfx', 'error'); return null; }
+    S.money -= i.cost;
+    W.prepare(type, x, z, rot);
+    let id;
+    if (i.lot) {
+      id = i.lot.id;
+      S.place[id] = { x, z, rot, mul: i.mul };
+      W.plots[id].moveTo(x, z, rot);
+    } else {
+      id = 'b' + ++S.custom.n;
+      const p = { id, type, x, z, rot, mul: i.mul, cost: i.cost };
+      S.custom.plots.push(p);
+      this._addPlot(p);
+      this.emit('created', 'plot', id);
+    }
+    S.plots[id] = 1;
+    W.plots[id].setLevel(1, false);
+    this._addFacility(id);
+    this.refreshMarkers();
+    this.applyOpt('plot', id);
+    this.count('built');
+    this.addXp(i.def.kind === 'deco' ? 4 : 10 + this._sq(i.cost) * 0.9);
+    this.emit('sfx', 'build');
+    this.emit('built', 'plot', id);
+    this.checkObjectives();
+    this.save();
+    return id;
+  }
+  _evict(id) { const f = this.facilities[id]; if (f) this.sim.release((v, a) => a.f === f); }
+  moveBuilding(id, x, z, rot) {
+    const S = this.state, W = this.world, e = W.plots[id];
+    this._evict(id);
+    W.prepare(e.type, x, z, rot);
+    e.moveTo(x, z, rot);
+    const c = S.custom.plots.find((p) => p.id === id);
+    if (c) Object.assign(c, { x, z, rot });
+    else S.place[id] = { ...S.place[id], x, z, rot };
+    this._addFacility(id);
+    this.applyOpt('plot', id);
+    this.refreshMarkers();
+    W.fx.puff(x, e.pos.y, z, 40, 8, 7);
+    this.emit('sfx', 'build');
+    this.save();
+  }
+  districtInfo(id) {
+    const D = DISTRICTS[id];
+    const reqOk = !D.req || !!this.state.districts[D.req];
+    return { id, def: D, own: !!this.state.districts[id], reqOk, need: reqOk ? '' : DISTRICTS[D.req].name, cost: Math.round(D.cost * this.disc()) };
+  }
+  buyDistrict(id) {
+    const S = this.state, i = this.districtInfo(id);
+    if (i.own || !i.reqOk || S.money < i.cost) { this.emit('sfx', 'error'); this.toast(i.reqOk ? `Il manque ${fmtMoney(i.cost - S.money)}` : `Nécessite : ${i.need}`, '🏘️', 'bad'); return false; }
+    S.money -= i.cost;
+    S.districts[id] = 1;
+    this.world.openDistrict(id);
+    this.count('built');
+    this.addXp(20 + this._sq(i.cost));
+    this.emit('sfx', 'level');
+    this.emit('district', id);
+    this.save();
+    return true;
+  }
+
+  // ────────── revente ──────────
+  /** 50 % de tout ce qui a été investi */
+  sellValue(kind, id) {
+    const S = this.state;
+    const L = kind === 'plot' ? S.plots[id] : kind === 'lift' ? S.lifts[id] : S.slopes[id];
+    const i = this.info(kind, id);
+    let n = i.cost || 0;
+    const up = i.def.upgrade, mul = kind === 'plot' ? i.mult || 1 : 1;
+    if (up) for (let k = 1; k < L; k++) n += goldCost(up, k) * mul;
+    return Math.round(n * 0.5);
+  }
+  /** raison empêchant la vente, ou null */
+  sellBlock(kind, id) {
+    const S = this.state;
+    if (kind === 'plot' && BUILDINGS[this.world.plots[id].type].kind === 'ticket' && this.idsOf('billetterie').length < 2) return 'Il faut garder une billetterie';
+    if (kind === 'lift') {
+      if (LIFTS[id].massif) return 'Ce téléphérique appartient au massif';
+      const r = PLOTS.find((p) => p.mountain === id && S.plots[p.id]);
+      if (r) return `Vends d’abord ${this.info('plot', r.id).name}`;
+      if (Object.keys(S.lifts).length < 2) return 'Il faut garder une remontée';
+      const up = Object.keys(S.lifts).find((k) => LIFTS[k].from === id);
+      if (up) return `Vends d’abord ${LIFTS[up].name}`;
+      for (const sl of LIFTS[id].slopes) if (S.slopes[sl]) { const why = this.sellBlock('slope', sl); if (why) return why; }
+      const to = Object.keys(S.slopes).find((k) => SLOPES[k].to === id);
+      if (to) return `Vends d’abord la piste ${SLOPES[to].name}`;
+    }
+    if (kind === 'slope') {
+      const l = Object.keys(S.lifts).find((k) => LIFTS[k].at?.slope === id);
+      if (l) return `Vends d’abord ${LIFTS[l].name}`;
+      const j = Object.keys(S.slopes).find((k) => SLOPES[k].join?.slope === id);
+      if (j) return `La piste ${SLOPES[j].name} y arrive`;
+    }
+    if (kind === 'slope' && SLOPES[id].lift && LIFTS[SLOPES[id].lift]?.massif && SLOPES[id].bundled) return 'C’est la piste de retour du massif';
+    return null;
+  }
+  sell(kind, id) {
+    const S = this.state, W = this.world;
+    const why = this.sellBlock(kind, id);
+    if (why) { this.emit('sfx', 'error'); this.toast(why, '⚠️', 'bad'); return false; }
+    let gain = this.sellValue(kind, id);
+    const name = this.info(kind, id).name;
+    if (kind === 'lift') {
+      for (const s of [...LIFTS[id].slopes]) if (S.slopes[s]) { gain += this.sellValue('slope', s); this._dropSlope(s); }
+      this.sim.release((v, a) => a.lift?.id === id);
+      for (const v of this.sim.list) if (v.zone === 'top:' + id || (v.action?.t === 'ride' && v.action.lift.id === id)) { v.action = null; v.plan = []; v.zone = 'snow'; v.pos.set(clamp(v.pos.x, -100, 120), 0, 40); v.pos.y = heightAt(v.pos.x, v.pos.z); }
+      delete S.lifts[id];
+      if (LIFTS[id].custom) {
+        W.removeLift(id);
+        delete LIFTS[id];
+        S.custom.lifts = S.custom.lifts.filter((x) => x.id !== id);
+        this.emit('removed', 'lift', id);
+      } else W.lifts[id].unbuild();
+    } else if (kind === 'slope') this._dropSlope(id);
+    else {
+      this._evict(id);
+      const e = W.plots[id];
+      W.fx.puff(e.pos.x, e.pos.y, e.pos.z, 50, 8, 8);
+      delete this.facilities[id];
+      delete S.plots[id];
+      delete S.guests[id];
+      this.tips?.delete(e);
+      e.clear();
+      if (e.plot.custom) {
+        S.custom.plots = S.custom.plots.filter((p) => p.id !== id);
+        PLOTS.splice(PLOTS.indexOf(e.plot), 1);
+        delete W.plots[id];
+        this.emit('removed', 'plot', id);
+      } else delete S.place[id];
+      if (e.type === 'parking') W.refreshCarSpots();
+    }
+    delete S.opt[kind + ':' + id];
+    S.money += gain;
+    this.refreshMarkers();
+    this.emit('sold', name, gain);
+    this.emit('sfx', 'coin2', 5);
+    this.save();
+    return true;
+  }
+  _dropSlope(id) {
+    const S = this.state, W = this.world;
+    this.sim.release((v, a) => a.slope?.id === id);
+    delete S.slopes[id];
+    delete S.risk[id];
+    if (SLOPES[id].custom) {
+      const L = LIFTS[SLOPES[id].lift];
+      if (L) L.slopes = L.slopes.filter((x) => x !== id);
+      W.removeSlope(id);
+      delete SLOPES[id];
+      S.custom.slopes = S.custom.slopes.filter((x) => x.id !== id);
+      this.emit('removed', 'slope', id);
+    } else {
+      W.slopes[id].unbuild();
+      W.fx.setEmitters('cannon:' + id, null);
+    }
+  }
+
+  // ────────── options de chaque élément ──────────
+  opt(kind, id) { return this.state.opt[kind + ':' + id] || OPT0; }
+  setOpt(kind, id, k, v) {
+    (this.state.opt[kind + ':' + id] ||= {})[k] = v;
+    this.applyOpt(kind, id);
+    this.save();
+  }
+  applyOpt(kind, id) {
+    const o = this.opt(kind, id), W = this.world;
+    if (kind === 'lift' && W.lifts[id]) {
+      W.lifts[id].closed = !!o.closed;
+      W.lifts[id].speedMul = [0.75, 1, 1.3][(o.mode || 0) + 1] * (1 + 0.04 * talent('mecano'));
+    } else if (kind === 'slope' && W.slopes[id]) Object.assign(W.slopes[id], { closed: !!o.closed, groom: o.groom || 0, access: o.access || 0 });
+    else if (this.facilities[id]) Object.assign(this.facilities[id], { closed: !!o.closed, priceMul: o.price || 1 });
+  }
+  _applyTalents() { for (const id in this.world.lifts) this.applyOpt('lift', id); }
+  disc() { return 1 - 0.03 * talent('archi'); }
+  _sq(cost) { return Math.sqrt(cost / (ECON.mult * ECON.hard)); }
+  count(k, n = 1) { const q = (this.state.today.q ||= {}); q[k] = (q[k] || 0) + n; }
+
+  // ────────── publicité & défis ──────────
+  campCost(id) { return Math.round(this.fairPrice() * CAMPAIGNS[id].price * (0.5 + this.capacity() / 120)); }
+  startCamp(id) {
+    const S = this.state, c = this.campCost(id);
+    if (S.camp || S.money < c) { this.emit('sfx', 'error'); this.toast(S.camp ? 'Une campagne est déjà en cours' : `Il manque ${fmtMoney(c - S.money)}`, '📣', 'bad'); return false; }
+    S.money -= c;
+    S.camp = { id, days: CAMPAIGNS[id].days };
+    this.emit('sfx', 'win');
+    this.addXp(12);
+    this.save();
+    return true;
+  }
+  questReward(q) { return Math.round(this.fairPrice() * (18 + this.state.level * 3)); }
+  checkQuests() {
+    for (const q of this.state.quests || []) {
+      if (q.done || questDef(q.id).val(this) < q.n) continue;
+      q.done = true;
+      const r = this.questReward(q);
+      this.earn('bonus', r);
+      this.addXp(30 + this.state.level * 2);
+      this.emit('quest', q, r);
+      this.emit('sfx', 'win');
+    }
+  }
+
+  // ────────── étoiles de station ──────────
+  starList() {
+    const S = this.state;
+    return [
+      ['Atteindre le niveau 8', S.level >= 8],
+      ['Construire le téléphérique', !!S.lifts.telepherique],
+      ['Obtenir une note de 4★', S.rating >= 4],
+      ['Ouvrir 12 pistes', Object.keys(S.slopes).length >= 12],
+      ['Faire surgir un massif géant', !!S.massifs.geant],
+    ];
+  }
+  starCount() {
+    const st = (meta.stats[ECON.id] ||= {});
+    st.stars = Math.max(st.stars || 0, this.starList().filter((x) => x[1]).length);
+    return st.stars;
+  }
+  /** revenus des autres stations (€ de la station courante par seconde réelle) */
+  passive() {
+    let n = 0;
+    for (const id of meta.owned) if (id !== ECON.id) n += Math.max(0, meta.stats[id]?.profit || 0);
+    return (n / 330) * 0.25 * (1 + 0.3 * talent('nuit'));
+  }
+
+  // ────────── rendement ──────────
+  _ride(list, key) { return list.reduce((a, x) => a + (x[key] || 0), 0); }
+  /** lignes de rendement affichées dans la fiche */
+  yieldOf(kind, id) {
+    const S = this.state, W = this.world;
+    const H = S.hist[kind + ':' + id] || [];
+    const last = H[H.length - 1];
+    const avg = H.length ? H.reduce((a, h) => a + h.r, 0) / H.length : null;
+    const rows = [];
+    const pct = (x) => Math.round(x * 100) + ' %';
+    const open = clamp((S.minutes - T_OPEN) / (T_CLOSE - T_OPEN), 0, 1);
+    if (kind === 'plot') {
+      const e = W.plots[id], d = e.def, f = this.facilities[id];
+      const up = this.upkeepOf('plot', id);
+      if (f) {
+        const t = f.today;
+        rows.push(['Clients aujourd’hui', t.clients], ['Clients hier', last ? last.n : '–']);
+        if (t.revenue || f.price || f.kind === 'ticket') rows.push(['Recettes aujourd’hui', fmtMoney(t.revenue)], ['Recettes hier', last ? fmtMoney(last.r) : '–'], ['Moyenne 7 jours', avg === null ? '–' : fmtMoney(avg)], ['Panier moyen', t.clients ? fmtMoney(t.revenue / t.clients) : '–']);
+        rows.push(['Occupation', pct(f.slots.filter((s) => s.occ).length / Math.max(1, f.slots.length))], ['Attente estimée', `${Math.round(f.estWait)} s`]);
+        rows.push(['Entretien / jour', fmtMoney(up)]);
+        if (f.price || f.kind === 'ticket') { const net = t.revenue - up; rows.push(['Bénéfice du jour', fmtMoney(net), net >= 0 ? 'good' : 'badc']); }
+      } else if (d.kind === 'lodging') {
+        const n = S.guests[id] || 0, beds = this.beds(id);
+        rows.push(['Lits occupés', `${n} / ${beds}`], ['Remplissage hier', last ? pct(last.n / Math.max(1, beds)) : '–'], ['Nuits encaissées', fmtMoney(n * this.nightPrice(id))], ['Recettes hier', last ? fmtMoney(last.r) : '–'], ['Moyenne 7 jours', avg === null ? '–' : fmtMoney(avg)], ['Entretien / jour', fmtMoney(up)]);
+      } else if (d.kind === 'parking') {
+        rows.push(['Visiteurs présents', `${this.sim.count} / ${this.capacity()}`], ['Refusés aujourd’hui', S.today.refused], ['Parking payé auj.', fmtMoney(S.today.revenue.parking || 0)], ['Entretien / jour', fmtMoney(up)]);
+      } else {
+        rows.push(['Secours aujourd’hui', S.today.q?.rescue || 0], ['Temps de secours', `${Math.max(0.8, 2.6 - Math.min(5, e.level) * 0.25).toFixed(1).replace('.', ',')} s`], ['Entretien / jour', fmtMoney(up)]);
+      }
+      rows.push(['Attractivité', '+' + gx(d.appeal, Math.max(1, e.level))]);
+    } else if (kind === 'lift') {
+      const l = W.lifts[id], up = this.upkeepOf('lift', id);
+      const tot = Object.values(W.lifts).reduce((a, x) => a + x.servedToday, 0);
+      const est = tot ? (S.today.revenue.forfaits || 0) * (l.servedToday / tot) : 0;
+      const max = l.throughput() * open * ((T_CLOSE - T_OPEN) * SEC_PER_MIN_DAY / 60);
+      rows.push(['Montées aujourd’hui', l.servedToday], ['Montées hier', last ? last.n : '–'], ['Débit maximum', `${Math.round(l.throughput())} / min`], ['Utilisation', max > 1 ? pct(Math.min(1, l.servedToday / max)) : '–'], ['Attente estimée', `${Math.round(l.queueWait)} s`], ['Recettes (part des forfaits)', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Coût par montée', l.servedToday ? fmtMoney(up / l.servedToday) : '–'], ['Longueur', `${Math.round(l.up.length * 6)} m`], ['Dénivelé', `${Math.round((l.top.y - l.base.y) * 5)} m`], ['Attractivité', '+' + gx(LIFTS[id].appeal, Math.max(1, l.level))]);
+    } else {
+      const s = W.slopes[id], d = SLOPES[id], up = this.upkeepOf('slope', id);
+      const tot = Object.values(W.slopes).reduce((a, x) => a + (x.ridesToday || 0), 0);
+      const est = tot ? (S.today.revenue.forfaits || 0) * ((s.ridesToday || 0) / tot) : 0;
+      const fun = FUN[d.diff].map((x) => clamp(x * s.quality, 0, 2));
+      const face = (x) => (x > 0.9 ? '😍' : x > 0.55 ? '🙂' : x > 0.25 ? '😐' : '😨');
+      rows.push(['Descentes aujourd’hui', s.ridesToday || 0], ['Descentes hier', last ? last.n : '–'], ['Affluence', pct(s.skiers / Math.max(9, s.length / 8))], ['Plaisir débutants', `${face(fun[0])} ${pct(Math.max(0, fun[0]))}`], ['Plaisir intermédiaires', `${face(fun[1])} ${pct(fun[1])}`], ['Plaisir experts', `${face(fun[2])} ${pct(fun[2])}`], ['Chutes aujourd’hui', s.fallsToday || 0], ['Recettes (part des forfaits)', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Longueur', `${Math.round(s.length * 6)} m`], ['Dénivelé', `${Math.round(s.path.drop * 5)} m`], ['Attractivité', '+' + Math.round((d.appealV ?? DIFF[d.diff].appeal) * slopeQ(Math.max(1, s.level)))]);
+    }
+    return { rows, hist: H };
+  }
+  upkeepOf(kind, id) {
+    const S = this.state, o = this.opt(kind, id), t = 1 - 0.04 * talent('econome');
+    if (kind === 'plot') return Math.round(gx(this.world.plots[id].def.upkeep, S.plots[id] || 1, 1.09) * t * (o.closed ? 0.3 : 1));
+    if (kind === 'lift') return Math.round(gx(LIFTS[id].upkeep, S.lifts[id] || 1, 1.09) * t * (o.closed ? 0.25 : [0.65, 1, 1.6][(o.mode || 0) + 1]));
+    return Math.round(8 * ECON.mult * (S.slopes[id] || 1) * t * (o.closed ? 0.2 : [0.4, 1, 2.2][(o.groom || 0) + 1]));
+  }
+  nightPrice(id) { return Math.round(gx(this.world.plots[id].def.price, this.state.plots[id]) * (this.opt('plot', id).price || 1)); }
+
+  // ────────── formules ──────────
+  builtSlopes() { return Object.values(this.world.slopes).filter((s) => s.built); }
+  buildingAppeal() {
+    let a = 0;
+    for (const id in this.state.plots) if (!this.opt('plot', id).closed) a += gx(this.world.plots[id].def.appeal, this.state.plots[id]);
+    return a;
+  }
+  appeal() {
+    let a = this.buildingAppeal() + this.ownedMassifs().reduce((n, m) => n + m.appeal, 0) + Object.keys(this.state.districts).reduce((n, id) => n + DISTRICTS[id].appeal, 0);
+    for (const id in this.state.lifts) if (!this.opt('lift', id).closed) a += gx(LIFTS[id].appeal, this.state.lifts[id]);
+    for (const id in this.state.slopes) if (!this.opt('slope', id).closed) a += (SLOPES[id].appealV ?? DIFF[SLOPES[id].diff].appeal) * slopeQ(this.state.slopes[id]);
+    return a;
+  }
+  fairPrice() { return (6 + 3.2 * Math.sqrt(this.appeal())) * (0.85 + this.state.rating * 0.055) * ECON.mult; }
+  beds(id) {
+    const e = this.world.plots[id];
+    return e.def.kind === 'lodging' && !this.opt('plot', id).closed ? gx(e.def.capacity, this.state.plots[id], 1.07) : 0;
+  }
+  totalBeds() { return Object.keys(this.state.plots).reduce((n, id) => n + this.beds(id), 0); }
+  hasLodging() { return this.totalBeds() > 0; }
+  capacity() {
+    const pk = this.idsOf('parking').reduce((a, id) => a + gx(BUILDINGS.parking.capacity, this.state.plots[id], 1.05), 0);
+    const ms = this.ownedMassifs().reduce((a, m) => a + m.skiers, 0) + 10 * talent('place');
+    return Math.min(MAX_VISITORS + ms, BASE_CAPACITY + pk + ms + Math.round(this.totalBeds() * 0.6));
+  }
+  arrivalRate() {
+    const S = this.state;
+    const t = S.minutes;
+    if (t < T_ARRIVE - 10 || t > T_LAST_ARRIVAL) return 0;
+    const tod = t < 11 * 60 ? 1.35 : t < 14 * 60 ? 0.9 : 0.4;
+    const price = clamp(Math.pow(this.fairPrice() / Math.max(1, S.ticketPrice), 1.4), 0.12, 1.35);
+    const tour = this.idsOf('office').reduce((a, id) => a + 0.04 * Math.min(10, S.plots[id]), 0);
+    const pub = (1 + Math.min(1, tour)) * (S.camp ? CAMPAIGNS[S.camp.id].mul : 1) * (1 + 0.05 * talent('renom'));
+    return pub * (0.1 + this.appeal() * 0.0055) * (0.4 + 0.22 * S.rating) * price * WEATHERS[S.weather].arrivals * (S.powder ? 1.2 : 1) * tod;
+  }
+  upkeep() {
+    let u = 0;
+    for (const id in this.state.plots) u += this.upkeepOf('plot', id);
+    for (const id in this.state.lifts) u += this.upkeepOf('lift', id);
+    for (const id in this.state.slopes) u += this.upkeepOf('slope', id);
+    return u;
+  }
+
+  reqOk(req) { return !req || ((!req.lift || !!this.state.lifts[req.lift]) && (!req.massif || !!this.state.massifs[req.massif])); }
+
+  // ────────── achats ──────────
+  info(kind, id) {
+    const S = this.state;
+    if (kind === 'massif') return this.massifInfo(id);
+    if (kind === 'plot') {
+      const p = PLOTS.find((x) => x.id === id);
+      const d = BUILDINGS[p.type];
+      const level = S.plots[id] || 0;
+      const idx = this.world.plots[id].variant;
+      const mult = p.mul || S.place[id]?.mul || (d.kind === 'lodging' && p.type === 'chalet' ? 1 + idx * 0.6 : 1);
+      const name = p.type === 'chalet' ? `${d.name} ${['des Mélèzes', 'du Torrent', 'de l’Ours', 'des Étoiles', 'du Renard', 'des Cimes', 'du Lac', 'de la Marmotte'][idx % 8]}` : p.name || d.name;
+      return { kind, id, def: d, name, icon: d.icon, desc: d.desc, level, mult, max: d.upgrade ? 5 : 1, cost: p.cost || Math.round(d.cost * mult * this.disc()), req: d.req, reqOk: this.reqOk(d.req), upCost: d.upgrade && level && level < MAX_LEVEL ? Math.round(goldCost(d.upgrade, level) * mult * this.disc()) : null };
+    }
+    if (kind === 'lift') {
+      const d = LIFTS[id];
+      const level = S.lifts[id] || 0;
+      return { kind, id, def: d, name: d.name, icon: d.icon, desc: d.desc, level, max: 5, cost: Math.round(d.cost * this.disc()), req: d.req, reqOk: this.reqOk(d.req), upCost: level && level < MAX_LEVEL ? Math.round(goldCost(d.upgrade, level) * this.disc()) : null };
+    }
+    const d = SLOPES[id];
+    const level = S.slopes[id] || 0;
+    const req = { lift: d.lift };
+    const ic = { green: '🟢', blue: '🔵', red: '🔴', black: '⚫', park: '🟠', extreme: '☠️' }[d.diff];
+    return { kind, id, def: d, name: d.name, icon: ic, desc: `${d.style && d.style !== 'classic' ? STYLES[d.style].label + ' · ' : ''}Piste ${DIFF[d.diff].label.toLowerCase()} · ${Math.round(this.world.slopes[id].length * 6)} m · dénivelé ${Math.round(this.world.slopes[id].path.drop * 5)} m`, level, max: 5, cost: Math.round(d.cost * this.disc()), req, reqOk: this.reqOk(req), upCost: level && level < MAX_LEVEL ? Math.round(goldCost(d.upgrade, level) * this.disc()) : null };
+  }
+
+  /** nouveautés au niveau suivant : [libellé, avant, après] */
+  upgradeLines(kind, id) {
+    const i = this.info(kind, id);
+    const L = i.level, N = L + 1;
+    const out = [];
+    const d = i.def;
+    if (kind === 'slope') {
+      const fr = (x) => '×' + x.toFixed(2).replace('.', ',');
+      out.push(['Plaisir', fr(slopeQ(L)), fr(slopeQ(N))]);
+      if (N <= 5) out.push(['Équipement', SLOPE_LEVELS[L - 1], SLOPE_LEVELS[N - 1]]);
+      return out;
+    }
+    if (kind === 'lift') {
+      const l = this.world.lifts[id];
+      const T = l.T;
+      out.push(['Débit', `${Math.round(l.throughput(L))}/min`, `${Math.round(l.throughput(N))}/min`]);
+      const s = T.seats || T.capacity;
+      if (lv(s, L) !== lv(s, N)) out.push(['Places', lv(s, L), lv(s, N)]);
+      if (N <= 5) out.push(['Vitesse', lv(T.speed, L), lv(T.speed, N)]);
+    }
+    if (d.slots && N <= 5) out.push([d.kind === 'ticket' ? 'Guichets' : 'Places', lv(d.slots, L), lv(d.slots, N)]);
+    if (N <= 5 && (d.kind === 'ticket' || d.kind === 'toilet')) out.push(['Temps de service', `${lv(d.time, L)} s`, `${lv(d.time, N)} s`]);
+    const cr = d.kind === 'lodging' ? 1.07 : 1.05;
+    if (d.capacity) out.push([d.kind === 'lodging' ? 'Lits' : 'Capacité', gx(d.capacity, L, cr), gx(d.capacity, N, cr)]);
+    if (d.price) out.push([d.kind === 'lodging' ? 'Prix / nuit' : 'Prix', fmtMoney(gx(d.price, L)), fmtMoney(gx(d.price, N))]);
+    if (d.appeal) out.push(['Attractivité', gx(d.appeal, L), gx(d.appeal, N)]);
+    if (d.upkeep) out.push(['Entretien / jour', fmtMoney(gx(d.upkeep, L, 1.09)), fmtMoney(gx(d.upkeep, N, 1.09))]);
+    return out;
+  }
+
+  buy(kind, id) {
+    const i = this.info(kind, id);
+    const S = this.state;
+    if (i.level > 0) return false;
+    if (kind === 'plot') {
+      const e = this.world.plots[id];
+      if (!e.plot.mountain && placeError(this, e.type, e.pos.x, e.pos.z, e.rot, id)) { this.emit('sfx', 'error'); this.toast('Cet emplacement est occupé, choisis-en un autre', '📍', 'bad'); return false; }
+    }
+    if (!i.reqOk) { this.emit('sfx', 'error'); this.toast(`Nécessite : ${LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name}`, '🔒', 'bad'); return false; }
+    if (S.money < i.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.cost - S.money)}`, '💰', 'bad'); return false; }
+    S.money -= i.cost;
+    const W = this.world;
+    if (kind === 'plot') {
+      S.plots[id] = 1;
+      W.plots[id].setLevel(1, false);
+      this._addFacility(id);
+    } else if (kind === 'lift') {
+      S.lifts[id] = 1;
+      W.lifts[id].showGhost(false);
+      W.lifts[id].build(1, false);
+      W.nature.clear('lift:' + id);
+      for (const sid of LIFTS[id].slopes) if (SLOPES[sid].bundled) this._openSlope(sid);
+      for (const n of W.lifts[id].nodes) {
+        const x = W.lifts[id].base.x + W.lifts[id].dir.x * n.d, z = W.lifts[id].base.z + W.lifts[id].dir.z * n.d;
+        W.fx.puff(x, heightAt(x, z), z, 10, 3, 4);
+      }
+    } else this._openSlope(id);
+    this.refreshMarkers();
+    this.applyOpt(kind, id);
+    this.count('built');
+    this.addXp(10 + this._sq(i.cost) * 0.9);
+    this.emit('sfx', 'build');
+    this.emit('built', kind, id);
+    this.checkObjectives();
+    this.save();
+    return true;
+  }
+
+  _openSlope(id) {
+    this.state.slopes[id] = 1;
+    this.world.slopes[id].showGhost(false);
+    this.world.slopes[id].build(1, false);
+    this.world.nature.clear('slope:' + id);
+  }
+
+  upgrade(kind, id) {
+    const i = this.info(kind, id);
+    const S = this.state;
+    if (!i.level || i.upCost == null) return false;
+    if (S.money < i.upCost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.upCost - S.money)}`, '💰', 'bad'); return false; }
+    S.money -= i.upCost;
+    const L = i.level + 1;
+    const W = this.world;
+    if (kind === 'plot') {
+      S.plots[id] = L;
+      W.plots[id].setLevel(L, false);
+      this._addFacility(id);
+    } else if (kind === 'lift') {
+      S.lifts[id] = L;
+      W.lifts[id].upgrade(L);
+      W.fx.puff(W.lifts[id].base.x, W.lifts[id].base.y, W.lifts[id].base.z, 40, 8, 7);
+      W.fx.confetti(W.lifts[id].base.x, W.lifts[id].base.y + 9, W.lifts[id].base.z, 50);
+    } else {
+      S.slopes[id] = L;
+      W.slopes[id].upgrade(L);
+      W.refreshCannons();
+      W.fx.confetti(W.slopes[id].mid.x, W.slopes[id].mid.y + 5, W.slopes[id].mid.z, 50);
+    }
+    this.applyOpt(kind, id);
+    this.count('up');
+    this.addXp(8 + this._sq(i.upCost) * 0.7);
+    this.emit('sfx', 'build');
+    this.emit('upgraded', kind, id, L);
+    this.checkObjectives();
+    this.save();
+    return true;
+  }
+
+  setTicketPrice(p) { this.state.ticketPrice = clamp(Math.round(p), 5 * ECON.mult, 900 * ECON.mult); }
+
+  earn(cat, amount, ent = null) {
+    const S = this.state;
+    const trade = cat !== 'bonus' && cat !== 'filiales';
+    if (S.boost > 0 && trade) amount *= 2;
+    if (trade) amount *= 1 + 0.04 * talent('nego');
+    if (ent?.id && trade) this.addTip(ent, amount * 0.07 * (1 + 0.25 * talent('charme')));
+    S.money += amount;
+    S.totals.earned += amount;
+    S.today.revenue[cat] = (S.today.revenue[cat] || 0) + amount;
+    this.incomeWindow.push([performance.now(), amount]);
+    if (ent) this.emit('money', ent, amount);
+  }
+
+  // pourboires : à ramasser en touchant la pièce
+  addTip(ent, n) {
+    this.tips ||= new Map();
+    this.tips.set(ent, Math.min(this.tipCap(), (this.tips.get(ent) || 0) + n));
+  }
+  tipMin() { return Math.max(6 * ECON.mult, this.state.ticketPrice * 0.5); }
+  tipCap() { return this.tipMin() * 14; }
+  collectTip(ent) {
+    const n = Math.round(this.tips?.get(ent) || 0);
+    if (n <= 0) return 0;
+    this.tips.set(ent, 0);
+    this.count('tips');
+    this.earn('bonus', n);
+    this.addXp(1);
+    return n;
+  }
+
+  incomePerMin() {
+    const now = performance.now();
+    while (this.incomeWindow.length && now - this.incomeWindow[0][0] > 60000) this.incomeWindow.shift();
+    return this.incomeWindow.reduce((a, b) => a + b[1], 0);
+  }
+
+  // ────────── hébergement & avis ──────────
+  findLodging() {
+    const opts = Object.keys(this.state.plots).filter((id) => this.beds(id) > (this.reserved[id] || 0));
+    const id = weightedPick(opts, (x) => this.beds(x) - (this.reserved[x] || 0));
+    return id ? { id, door: this.world.plots[id].door } : null;
+  }
+  reserveLodging(id) { this.reserved[id] = (this.reserved[id] || 0) + 1; }
+  lodgeVisitor(v, id) {
+    const e = this.world.plots[id];
+    const price = this.nightPrice(id);
+    const ratio = this.opt('plot', id).price || 1;
+    v.sat -= (ratio - 1) * 8;
+    this.earn('hebergement', price, e);
+    this.state.guests[id] = (this.state.guests[id] || 0) + 1;
+    this.state.today.guests++;
+    v.sat += 3 + Math.min(9, this.state.plots[id]);
+  }
+
+  recordReview(v) {
+    const S = this.state;
+    const sat = clamp(v.sat, 0, 100);
+    S.today.satSum += sat;
+    S.today.satN++;
+    S.rating = clamp(lerp(S.rating, sat / 20, 0.03), 0.3, 5);
+    this.addXp(0.6);
+  }
+
+  // ────────── objectifs ──────────
+  objectiveDone(id) {
+    const S = this.state;
+    switch (id) {
+      case 'v20': return S.totals.visitors >= 20;
+      case 'bar2': return (S.plots.bar || 0) >= 2;
+      case 'rental': return this.idsOf('location').length > 0;
+      case 'chalet': return this.idsOf('chalet').length > 0;
+      case 'rating3': return S.rating >= 3;
+      case 'telesiege': case 'telecabine': case 'telepherique': return !!S.lifts[id];
+      case 'epaules': case 'geant': case 'dragon': return !!S.massifs[id];
+      case 'park': return !!S.slopes.snowpark;
+      case 'day3k': return Object.values(S.today.revenue).reduce((a, b) => a + b, 0) - (S.today.revenue.bonus || 0) >= 3000 * ECON.mult;
+      case 'v100': return S.today.visitors >= 100;
+      case 'restoAlt': return !!S.plots.restoAlt;
+      case 'rating4': return S.rating >= 4;
+      case 'hotel': return this.idsOf('hotel').length > 0;
+      case 'slopes8': return Object.keys(S.slopes).length >= 8;
+      case 'slopes16': return Object.keys(S.slopes).length >= 16;
+      case 'draw1': return !!S.flags.drew;
+      case 'ski1': return !!S.flags.skied;
+      case 'gold1': return !!S.flags.gold;
+      case 'yeti': return !!S.flags.yeti;
+      case 'v300': return S.today.visitors >= 300;
+      case 'rating47': return S.rating >= 4.7;
+    }
+    return false;
+  }
+
+  checkObjectives() {
+    for (const o of OBJECTIVES) {
+      if (this.state.objectives.includes(o.id)) continue;
+      if (this.objectiveDone(o.id)) {
+        this.state.objectives.push(o.id);
+        this.earn('bonus', o.reward);
+        this.addXp(25);
+        this.emit('sfx', 'win');
+        this.emit('objective', o);
+      }
+    }
+  }
+
+  // ────────── temps ──────────
+  _endOfDay() {
+    const S = this.state;
+    this.sim.flushAll();
+    this._archive();
+    const revenue = Object.entries(S.today.revenue).filter(([k]) => k !== 'bonus' && k !== 'filiales').reduce((a, [, b]) => a + b, 0);
+    const upkeep = this.upkeep();
+    S.money -= upkeep;
+    const profit = revenue - upkeep;
+    const sat = S.today.satN ? S.today.satSum / S.today.satN : 0;
+    const rec = { day: S.day, revenue, upkeep, profit, visitors: S.today.visitors, sat: Math.round(sat), rating: +S.rating.toFixed(2), weather: S.weather };
+    S.history.push(rec);
+    if (S.history.length > 30) S.history.shift();
+    const best = profit > S.totals.bestProfit && S.day > 1;
+    S.totals.bestProfit = Math.max(S.totals.bestProfit, profit);
+    S.totals.bestVisitors = Math.max(S.totals.bestVisitors, S.today.visitors);
+    S.totals.bestRides = Math.max(S.totals.bestRides || 0, Object.values(this.world.slopes).reduce((a, s) => a + (s.ridesToday || 0), 0));
+    Object.assign((meta.stats[ECON.id] ||= {}), { profit, level: S.level, rating: +S.rating.toFixed(2), day: S.day, at: Date.now() });
+    this.starCount();
+    saveMeta();
+    if (S.camp && --S.camp.days <= 0) { S.camp = null; this.toast('La campagne de pub est terminée', '📣'); }
+    const top = Object.entries(S.today.complaints).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => ({ text: COMPLAINTS[k][0], tip: COMPLAINTS[k][1], n }));
+    const praise = sat > 78 ? 'Une station de rêve, on revient l’an prochain !' : sat > 64 ? 'Très bonne journée sur les pistes.' : sat > 50 ? 'Sympa, mais il manque encore des choses.' : 'Bof… on s’attendait à mieux.';
+    this.emit('report', { ...rec, breakdown: { ...S.today.revenue }, complaints: top, praise, refused: S.today.refused, guests: S.today.guests, best, bonus: S.today.revenue.bonus || 0 });
+    this.emit('sfx', 'day');
+    // demain
+    S.powder = S.weather === 'snow';
+    S.weather = S.nextWeather;
+    S.nextWeather = weightedPick(['sun', 'cloud', 'snow', 'fog'], (w) => THEME.weather[w]);
+    S.closed = true;
+    this.save();
+  }
+
+  /** mémorise le rendement du jour de chaque élément (7 jours) */
+  _archive() {
+    const S = this.state;
+    const put = (k, r, n) => { const h = (S.hist[k] ||= []); h.push({ r: Math.round(r), n }); if (h.length > 7) h.shift(); };
+    for (const id in S.plots) {
+      const f = this.facilities[id];
+      if (f) put('plot:' + id, f.today.revenue, f.today.clients);
+      else if (this.world.plots[id].def.kind === 'lodging') put('plot:' + id, (S.guests[id] || 0) * this.nightPrice(id), S.guests[id] || 0);
+      else if (this.world.plots[id].def.kind === 'parking') put('plot:' + id, S.today.revenue.parking || 0, S.today.visitors);
+    }
+    const tl = Object.values(this.world.lifts).reduce((a, x) => a + x.servedToday, 0) || 1, fo = S.today.revenue.forfaits || 0;
+    for (const id in S.lifts) put('lift:' + id, (fo * this.world.lifts[id].servedToday) / tl, this.world.lifts[id].servedToday);
+    const ts = Object.values(this.world.slopes).reduce((a, x) => a + (x.ridesToday || 0), 0) || 1;
+    for (const id in S.slopes) put('slope:' + id, (fo * (this.world.slopes[id].ridesToday || 0)) / ts, this.world.slopes[id].ridesToday || 0);
+  }
+
+  _queueMorning(id, n) {
+    const door = this.world.plots[id]?.door;
+    for (let i = 0; i < n; i++) if (door) this.sim.morningGuests.push(door);
+  }
+
+  _newDay() {
+    const S = this.state;
+    S.day++;
+    S.today = newDay();
+    S.quests = newQuests(this);
+    S.closed = false;
+    this.reserved = {};
+    for (const id in S.guests) this._queueMorning(id, S.guests[id]);
+    this.sim.morningGuests.sort(() => Math.random() - 0.5);
+    S.guests = {};
+    for (const id in this.facilities) this.facilities[id].today = { clients: 0, revenue: 0 };
+    for (const id in this.world.lifts) this.world.lifts[id].servedToday = 0;
+    for (const id in this.world.slopes) this.world.slopes[id].ridesToday = this.world.slopes[id].fallsToday = 0;
+    this.emit('newday');
+    this.save();
+  }
+
+  get hour() { return this.state.minutes / 60; }
+  get isNight() { return this.state.minutes >= T_END || this.state.minutes < T_MORNING; }
+  get liftsOpen() { return this.state.minutes >= T_OPEN && this.state.minutes < T_CLOSE; }
+
+  update(realDt) {
+    const S = this.state;
+    const total = realDt * S.speed;
+    let left = total;
+    while (left > 1e-5) {
+      const dt = Math.min(left, 0.06);
+      left -= dt;
+      this._step(dt, realDt * (dt / total));
+    }
+    if (S.speed === 0) for (const id in this.world.lifts) this.world.lifts[id].update(0, 0, false);
+    this._objT += realDt;
+    if (this._objT > 1) {
+      this._objT = 0;
+      this.checkObjectives();
+      this.checkQuests();
+      const pa = this.passive();
+      if (pa > 0 && S.speed > 0) this.earn('filiales', pa);
+      if (talent('majordome')) for (const [ent, n] of this.tips || []) if (n >= this.tipMin()) this.collectTip(ent);
+      S.today.peak = Math.max(S.today.peak, this.sim.count);
+    }
+    this._saveT += realDt;
+    if (this._saveT > 8) { this._saveT = 0; this.save(); }
+  }
+
+  _step(dt, rdt) {
+    const S = this.state;
+    const night = this.isNight;
+    if (!this.frozen) S.minutes += dt / (night ? SEC_PER_MIN_NIGHT : SEC_PER_MIN_DAY);
+    if (S.boost > 0) S.boost = Math.max(0, S.boost - dt);
+    if (!S.closed && S.minutes >= T_END) this._endOfDay();
+    if (S.minutes >= 1440) { S.minutes -= 1440; this._newDay(); }
+    const open = this.liftsOpen;
+    for (const id in this.world.lifts) {
+      const l = this.world.lifts[id];
+      l.running = S.minutes >= T_OPEN - 10 && S.minutes < T_CLOSE + 5;
+      l.update(dt, rdt, open);
+    }
+    this.sim.update(dt);
+  }
+}
