@@ -55,6 +55,7 @@ Sans Xcode : `gh workflow run ios.yml`, puis `gh run download` récupère l'app 
 - `src/stations.js` : les 8 mondes (relief, couleurs, dangers, équilibre) et leurs bâtiments uniques
 - `src/world/scenery.js`, `src/world/landmarks.js` : végétation, monuments, mer et astres de chaque monde ; `src/ui/worldart.js` : vignettes de la carte
 - `src/eco.js` : conversion des anciennes parties vers l'argent commun (`meta.wallet`)
+- `src/shop/`, `src/workers.js`, `src/ui/shop.js` : boutique, ouvriers, achats et pubs (voir `docs/MONETISATION.md`)
 - `src/triche.js` : boutons de test (Réglages → 🧪 Test), à retirer
 - `src/meta.js` : progression commune (talents, stations possédées) ; `src/progress.js` : publicité et défis
 - `src/game.js` : économie, journée, rendement, options, vente, sauvegarde

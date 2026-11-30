@@ -7,6 +7,8 @@ import { Game } from './game.js';
 import { META_KEY, loadMeta, meta, saveKey } from './meta.js';
 import { applyStation } from './stations.js';
 import { note } from './journal.js';
+import { BANK_KEY, loadBank } from './shop/bank.js';
+import { Staff } from './workers.js';
 import { worldArt, worldSky } from './ui/worldart.js';
 import { ECON } from './config.js';
 import { BATCHED } from './world/batch.js';
@@ -48,6 +50,8 @@ function start() {
   const extras = new Extras(game, hud);
   const hazards = new Hazards(game, hud);
   Object.assign(hud, { hl, draw, place, axe, ski, extras, hazards });
+  const staff = new Staff(game, hud, extras, hazards);
+  game.ready = true;
   let lastFall = 0;
   world.onTreeFall = () => { const t = performance.now(); if (t - lastFall > 90) { lastFall = t; sfx('timber'); rig.shake = Math.max(rig.shake, 0.12); } };
 
@@ -210,6 +214,7 @@ function start() {
     safe(() => extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active));
     safe(() => { place.update(); axe.update(); });
     safe(() => hazards.update(dt));
+    safe(() => staff.update(dt));
     safe(() => draw.update(dt, now / 1000));
     safe(() => hoverTick(dt));
     safe(() => world.update(dt * game.state.speed, dt, {
@@ -291,7 +296,7 @@ function start() {
       camera.position.setFromSpherical(new THREE.Spherical(r, polar, az)).add(rig.target);
       adv(0.1);
     };
-    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place, axe, edge };
+    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, staff, hl, pickAt, hazards, meta, place, axe, edge };
   }
 }
 
@@ -306,6 +311,8 @@ setTimeout(async () => {
   hideSplash();
   await restoreSave(META_KEY);
   loadMeta();
+  await restoreSave(BANK_KEY);
+  loadBank();
   if (import.meta.env.DEV) meta.current = new URLSearchParams(location.search).get('station') || meta.current;
   applyStation(meta.current);
   if (ECON.id !== 'valneige') {

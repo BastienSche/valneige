@@ -17,6 +17,8 @@ import { placeError } from './place.js';
 import { tileRect, clearQuote } from './clear.js';
 import { backup, backups, healthy, repair } from './saves.js';
 import { note } from './journal.js';
+import { works, worked, addGems } from './shop/bank.js';
+import { EARN } from './shop/catalog.js';
 import { tricheTick, niveau } from './triche.js'; // triche
 import { convert, convertCost } from './eco.js';
 import { limitOf, goldGate, copyWeight, refreshCombos, worldCombos, COMBOS } from './advisor.js';
@@ -87,6 +89,8 @@ export class Game {
   emit(ev, ...a) { for (const f of this.handlers[ev] || []) f(...a); }
   toast(msg, icon = '', kind = '') { this.emit('toast', msg, icon, kind); }
   bubble(v, e) { this.emit('bubble', v, e); }
+  /** gemmes gagnées en jouant */
+  gems(n, why) { addGems(n); this.emit('gems', n, why); }
   complain(k) { const c = this.state.today.complaints; c[k] = (c[k] || 0) + 1; }
 
   // ────────── sauvegarde ──────────
@@ -234,11 +238,13 @@ export class Game {
   awayGains(secs) {
     const S = this.state;
     const last = S.history[S.history.length - 1];
-    secs = clamp(Number.isFinite(secs) ? secs : 0, 0, 4 * 3600);
+    const veilleur = works('gaspard');
+    secs = clamp(Number.isFinite(secs) ? secs : 0, 0, (veilleur ? 12 : 4) * 3600);
     this.offline = null;
     if (!last || last.profit <= 0 || secs <= 120) return false;
-    const gain = Math.round((last.profit / 330) * secs * 0.05 * (1 + 0.3 * talent('nuit')));
+    const gain = Math.round((last.profit / 330) * secs * 0.05 * (1 + 0.3 * talent('nuit')) * (veilleur ? 2 : 1));
     if (gain <= 10) return false;
+    if (veilleur) worked('gaspard', 1, gain / 2);
     S.money += gain;
     const nk = 0.3 * talent('nuit');
     this._tg('nuit', (gain * nk) / (1 + nk));
@@ -467,6 +473,7 @@ export class Game {
       this.backupNow('auto');
       this.earn('bonus', gift);
       this.refreshMarkers();
+      this.gems(EARN.level * up, 'Niveau gagné');
       this.emit('levelup', S.level, this.rank(), gift, up);
       this.emit('sfx', 'level');
       this.save();
@@ -813,7 +820,9 @@ export class Game {
   }
   starCount() {
     const st = (meta.stats[ECON.id] ||= {});
-    st.stars = Math.max(st.stars || 0, this.starList().filter((x) => x[1]).length);
+    const was = st.stars || 0;
+    st.stars = Math.max(was, this.starList().filter((x) => x[1]).length);
+    if (st.stars > was && this.ready) this.gems(EARN.star * (st.stars - was), 'Étoile du monde');
     return st.stars;
   }
   /** revenus des autres stations (€ de la station courante par seconde réelle) */
@@ -1252,6 +1261,7 @@ export class Game {
         this.earn('bonus', o.reward);
         this.addXp(25);
         this.emit('sfx', 'win');
+        this.gems(EARN.objective, 'Objectif');
         this.emit('objective', o);
       }
     }

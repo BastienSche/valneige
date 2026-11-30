@@ -3,13 +3,15 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
-import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible } from '../triche.js'; // triche
+import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible, fauxPaiement, faussesPubs, basculeFaux } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer, view, canFull, inFull, goFull, leaveFull } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
 import { lockTag, installBuild } from './build.js';
+import { installShop } from './shop.js';
+import { addGems } from '../shop/bank.js'; // triche
 import { advise, CAT_LABEL } from '../advisor.js';
 import { questDef } from '../progress.js';
 import { ECON, UNLOCK } from '../config.js';
@@ -41,6 +43,7 @@ export class HUD {
     this._build();
     this._events();
     this._makePins();
+    this._shopInit();
     this._lvlBadge();
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.ski?.active) this.back(); });
   }
@@ -66,6 +69,7 @@ export class HUD {
         <div class="chip money num">💰 <span class="mm"><b id="h-money"></b><span class="rate" id="h-rate"></span></span></div>
         <button class="chip stat num" id="h-rating" aria-label="Note de la station"></button>
         <button class="chip stat num" id="h-vis" aria-label="Visiteurs"></button>
+        <button class="chip gem num" id="h-gem" aria-label="Gemmes">💎 <b></b><i>＋</i></button>
       </div>
       <div>
         <div class="chip day num" id="h-day"></div>
@@ -82,6 +86,7 @@ export class HUD {
       <button id="b-ski" class="c-blue"><i>🎮</i><small>Skier</small></button>
       <button id="b-build" class="main"><i>🏗️</i><small>Construire</small><span class="badge" id="b-badge"></span></button>
       <button id="b-stats" class="c-green"><i>📊</i><small>Bilan</small></button>
+      <button id="b-shop" class="c-pink"><i>🛒</i><small>Boutique</small><span class="badge" id="b-sbadge"></span></button>
       <button id="b-set" class="c-grey"><i>⚙️</i><small>Réglages</small></button>`;
     this.side = el('side');
     this.side.innerHTML = '<button id="b-adv" aria-label="Conseils et combos">💡<span class="badge" id="b-abadge"></span></button><button id="b-map" aria-label="Carte du monde">🗺️</button><button id="b-draw" aria-label="Tracer une piste">✏️</button><button id="b-home" aria-label="Revenir au village">🏠</button>';
@@ -112,6 +117,7 @@ export class HUD {
     on('b-map', () => this.openMap());
     on('b-adv', () => this.openAdvice());
     on('b-set', () => this.openSettings());
+    on('b-shop', () => this.openShop());
     on('h-goal', () => this.openGoals());
     on('h-rating', () => this.openStats());
     on('h-vis', () => this.openStats());
@@ -801,7 +807,7 @@ export class HUD {
   /** fiche sans onglets qui dépasse à peine : on la réduit d'un bloc (les vraies listes, elles, défilent) */
   _fitPlain() {
     const b = this.sheet.querySelector('.body');
-    if (!b || !b.clientHeight || ['build', 'advice', 'talents'].includes(this.mode)) return;
+    if (!b || !b.clientHeight || ['build', 'advice', 'talents', 'shop'].includes(this.mode)) return;
     const k = b.scrollHeight / b.clientHeight;
     if (k > 1.004 && k < 1.3 && !b.querySelector('.fitw')) {
       const w = el('fitw');
@@ -1011,7 +1017,7 @@ export class HUD {
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
         <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>${testVisible() ? '<section data-tab="🧪 Test">' : '<div hidden>'}
         <p class="desc">Pour essayer le jeu librement. Ta vraie progression est gardée de côté : coupe un bouton pour la retrouver.</p>
-        <button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button><button class="big alt" id="o-mondes"></button>${testVisible() ? '</section>' : '</div>'}
+        <div class="row2"><button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button></div><button class="big alt" id="o-mondes"></button><div class="row2"><button class="big alt" id="o-pay"></button><button class="big alt" id="o-pub"></button></div><button class="big alt" id="o-gem">🧪 +500 💎</button>${testVisible() ? '</section>' : '</div>'}
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
@@ -1024,6 +1030,8 @@ export class HUD {
       if (q('o-full')) q('o-full').textContent = inFull() ? '🗗 Quitter le plein écran' : '⛶ Plein écran';
       q('o-mondes').textContent = `🧪 Accès à tous les mondes : ${tricheMondesOn() ? 'activé' : 'coupé'}`; // triche
       q('o-mondes').classList.toggle('orange', tricheMondesOn()); // triche
+      q('o-pay').textContent = `🧪 Faux achats : ${fauxPaiement() ? 'oui' : 'non'}`; q('o-pay').classList.toggle('orange', fauxPaiement()); // triche
+      q('o-pub').textContent = `🧪 Fausses pubs : ${faussesPubs() ? 'oui' : 'non'}`; q('o-pub').classList.toggle('orange', faussesPubs()); // triche
       q('o-triche').textContent = `🧪 Argent ∞ : ${tricheOn(S) ? 'activé' : 'coupé'}`; // triche
       q('o-triche').classList.toggle('orange', tricheOn(S)); // triche
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
@@ -1047,6 +1055,9 @@ export class HUD {
     q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
     q('o-niv').addEventListener('click', () => { tricheNiveau(this.g); sfx(tricheNivOn() ? 'win' : 'click'); ui(); this._speedUI(); this.toast(tricheNivOn() ? 'Niveau illimité activé' : `Retour au niveau ${S.level}`, '🧪', 'gold'); this._refreshPins(); }); // triche
     q('o-full')?.addEventListener('click', () => { sfx('click'); (inFull() ? leaveFull() : goFull()).then(ui); }); // Android, navigateur
+    q('o-pay').addEventListener('click', () => { basculeFaux('fauxPay'); sfx('click'); ui(); }); // triche
+    q('o-pub').addEventListener('click', () => { basculeFaux('faussesPubs'); sfx('click'); ui(); }); // triche
+    q('o-gem').addEventListener('click', () => { addGems(500); sfx('win'); this.toast('+500 💎', '🧪', 'gold'); }); // triche
     q('o-mondes').addEventListener('click', () => { tricheMondes(); sfx(tricheMondesOn() ? 'win' : 'click'); ui(); this.toast(tricheMondesOn() ? 'Tous les mondes sont ouverts : Carte 🗺️' : 'Mondes normaux', '🧪', 'gold'); }); // triche
     q('o-triche').addEventListener('click', () => { tricheToggle(this.g); this.shown = S.money; sfx(tricheOn(S) ? 'win' : 'click'); ui(); this.toast(tricheOn(S) ? 'Argent illimité activé' : 'Argent normal rendu', '🧪', 'gold'); this._refreshPins(); }); // triche
     let armed = false;
@@ -1089,6 +1100,9 @@ export class HUD {
       <button class="big ok">Jour suivant</button>`);
     this.modal.firstElementChild.classList.add('report');
     this._fitModal();
+    const plus = Math.round(r.profit * 0.5);
+    if (plus > 0) this._adButton('jour', `+50 % du bénéfice · ${fmtMoney(plus)}`, () => { this.g.earn('bonus', plus); this.g.save(); return '+' + fmtMoney(plus); });
+    this.modal.querySelector('.ok').addEventListener('click', () => this._dayBreak(r.day));
   }
 
   welcome() {
@@ -1102,6 +1116,8 @@ export class HUD {
     if (g.offline) {
       const h = Math.floor(g.offline.secs / 3600), m = Math.floor((g.offline.secs % 3600) / 60);
       this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);
+      const off = g.offline.gain;
+      this._adButton('retour', `Doubler · +${fmtMoney(off)}`, () => { g.earn('bonus', off); g.save(); return '+' + fmtMoney(off); });
     } else if (!g.state.intro && !new URLSearchParams(location.search).has('partie') && !hostTransfer()) {
       g.state.intro = true;
       setTimeout(() => ECON.id !== 'valneige' ? this.worldIntro() : this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
@@ -1120,4 +1136,5 @@ export class HUD {
 
 installMenus(HUD);
 installBuild(HUD);
+installShop(HUD);
 export { BUILDINGS };

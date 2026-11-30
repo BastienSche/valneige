@@ -1,3 +1,4 @@
+import { EARN } from './shop/catalog.js';
 import { view } from './native.js';
 import * as THREE from 'three';
 import { THEME, SLOPES, DIFF } from './config.js';
@@ -670,6 +671,7 @@ export class SkiRun {
     this.g._tg('champion', (cash * ck) / (1 + ck));
     const bonus = better ? Math.round(fair * [0, 5, 10, 20][medal] - fair * [0, 5, 10, 20][rec.medal]) : 0;
     if (newBest) rec.best = +T.toFixed(2);
+    if (medal === 3 && rec.medal < 3) this.g.gems(EARN.gold, 'Médaille d’or');
     rec.medal = Math.max(rec.medal, medal);
     S.ski[id] = rec;
     if (medal === 3) S.flags.gold = true;

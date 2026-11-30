@@ -1,5 +1,6 @@
 // Copies de secours et transfert de partie (d'un onglet, d'un port ou d'un appareil à l'autre).
 import { meta, META_KEY, saveKey } from './meta.js';
+import { bank, mergeBank } from './shop/bank.js';
 import { storeSave, reload } from './native.js';
 import { note } from './journal.js';
 
@@ -89,7 +90,7 @@ export async function exportCode(game) {
     const raw = id === game.station ? JSON.stringify(game.state) : read(saveKey(id));
     if (raw) s[id] = JSON.parse(raw);
   }
-  const raw = new TextEncoder().encode(JSON.stringify({ v: 1, t: Date.now(), m: meta, s }));
+  const raw = new TextEncoder().encode(JSON.stringify({ v: 1, t: Date.now(), m: meta, s, a: bank }));
   if ('CompressionStream' in window) return 'VAL2.' + b64(await pipe(raw, new CompressionStream('deflate-raw')));
   return 'VAL1.' + b64(raw);
 }
@@ -112,6 +113,7 @@ export function applyImport(game, d) {
   const now = Date.now();
   for (const id in d.s) storeSave(saveKey(id), JSON.stringify({ ...d.s[id], savedAt: now, sid: '' }));
   Object.assign(meta, { wallet: null, eco: 0, triche: undefined, tricheNiv: undefined }, d.m);
+  mergeBank(d.a);
   storeSave(META_KEY, JSON.stringify(meta));
   reload(true);
 }

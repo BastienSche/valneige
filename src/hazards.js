@@ -1,3 +1,4 @@
+import { works } from './shop/bank.js';
 import * as THREE from 'three';
 import { ECON, THEME, DIFF, T_OPEN, T_CLOSE } from './config.js';
 import { heightAt } from './world/terrain.js';
@@ -130,7 +131,8 @@ export class Hazards {
   update(dt) {
     const G = this.g, S = G.state, fx = G.world.fx;
     const mins = S.speed ? (dt * S.speed) / 0.5 : 0;
-    for (const s of Object.values(G.world.slopes)) if (s.shut > 0) { s.shut -= mins; if (s.shut <= 0 && s.built) G.toast(`${s.def.name} rouvre`, '✅'); }
+    const quick = works('nina') ? 3 : 1; // l'équipe de Nina
+    for (const s of Object.values(G.world.slopes)) if (s.shut > 0) { s.shut -= mins * quick; if (s.shut <= 0 && s.built) G.toast(`${s.def.name} rouvre`, '✅'); }
     this.acc += mins;
     if (this.acc > 2 && G.liftsOpen && (this.todayN || 0) < Math.ceil(ECON.danger) && !this.slides.length && !this.hud.ski.active) {
       const m = this.acc;

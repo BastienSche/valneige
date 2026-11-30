@@ -1,5 +1,5 @@
-// BOUTONS DE TEST, À RETIRER : argent illimité et niveau illimité.
-// Pour les enlever : supprimer ce fichier et les lignes marquées « triche » dans game.js, advisor.js, util.js et ui/hud.js
+// BOUTONS DE TEST, À RETIRER : argent, niveau, mondes, faux paiements, fausses pubs.
+// Pour les enlever : supprimer ce fichier et les lignes marquées « triche » dans game.js, advisor.js, util.js, saves.js, shop/ et ui/
 // (niveau(S) redevient S.level).
 import { meta, saveMeta } from './meta.js';
 
@@ -44,3 +44,8 @@ export function tricheMondes() {
 
 /** l'onglet de test est caché sur l'adresse publique (sauf ?test, ou si un bouton est resté activé) */
 export const testVisible = () => (!import.meta.env.VITE_PUBLIC && !location.hostname.endsWith('.github.io')) || /[?&]test\b/.test(location.search) || tricheOn() || tricheNivOn() || tricheMondesOn();
+
+// ───── paiements et pubs simulés : actifs d'office là où l'onglet de test est visible ─────
+export const fauxPaiement = () => testVisible() && meta.fauxPay !== false;
+export const faussesPubs = () => testVisible() && meta.faussesPubs !== false;
+export function basculeFaux(k) { meta[k] = meta[k] === false ? undefined : false; saveMeta(); }

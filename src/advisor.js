@@ -4,6 +4,7 @@ import { clearQuote, freeTiles } from './clear.js';
 import { niveau } from './triche.js'; // triche
 import { STATIONS, ORDER } from './stations.js';
 import { meta } from './meta.js';
+import { EARN } from './shop/catalog.js';
 import { fmtMoney, fmtShort } from './util.js';
 
 // ─────────────── limites ───────────────
@@ -102,7 +103,7 @@ export function refreshCombos(g) {
     if (st !== old) changed = true;
     if (st > old) {
       S.combo[c.id] = st;
-      if (!first) g.emit('combo', c, st);
+      if (!first) { g.emit('combo', c, st); if (st === 3 && !(S.comboGem ||= {})[c.id]) { S.comboGem[c.id] = 1; g.gems(EARN.combo, 'Combo complet'); } }
     } else if (st < old) S.combo[c.id] = st;
   }
   g.comboMul = mul;
