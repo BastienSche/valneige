@@ -49,6 +49,7 @@ jobs:
           mkdir -p /tmp/go/ExpoGo.app && curl -sL "$URL" | tar xz -C /tmp/go/ExpoGo.app
           ls /tmp/go/ExpoGo.app | head -5
           xcrun simctl install "$UDID" /tmp/go/ExpoGo.app
+          xcrun simctl spawn "$UDID" defaults write host.exp.Exponent EXDevMenuIsOnboardingFinished -bool YES
           xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->exp" host.exp.Exponent
           xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->exps" host.exp.Exponent
 
