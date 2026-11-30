@@ -9,6 +9,7 @@
     "preview": "vite preview --host",
     "iphone": "node scripts/iphone.mjs",
     "expo": "node scripts/expo.mjs",
+    "expo:publier": "node scripts/expo.mjs --build --public && (cd expo-app && VALNEIGE_PUBLIER=1 EAS_NO_VCS=1 EAS_PROJECT_ROOT=\"$PWD\" npx --yes eas-cli@latest update --branch public --environment production --message Valneige --non-interactive); node scripts/expo.mjs --build",
     "ios:sync": "vite build && cap sync ios",
     "ios": "vite build && cap sync ios && cap open ios"
   },
