@@ -47,7 +47,8 @@ export class Hazards {
   /** déclenchement préventif */
   purge(id) {
     const G = this.g, s = G.world.slopes[id], c = this.purgeCost();
-    if (this.risk(id) < 0.15 || this.slides.length) return false;
+    if (this.risk(id) < 0.15) { G.toast('Cette piste est déjà sûre', '✅'); return false; }
+    if (this.slides.length) { G.toast('Une avalanche est en cours', '❄️', 'bad'); return false; }
     if (G.state.money < c) { sfx('error'); G.toast('Pas assez d’argent', '💰', 'bad'); return false; }
     G.state.money -= c;
     G.state.risk[id] = 0;
@@ -77,7 +78,7 @@ export class Hazards {
     this.hud.rig.quake = 2.6;
     this.slides.push({ s, d: 2, safe, t: 0 });
     const cam = this.hud.rig;
-    if (this._free()) {
+    if (safe || this._free()) {
       cam.flyTo(s.mid.clone(), Math.max(120, s.length * 0.75), { az: s.mid.x > 0 ? 0.4 : -0.4, polar: 0.98, time: 1 });
     }
   }

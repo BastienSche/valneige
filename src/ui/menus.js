@@ -303,7 +303,7 @@ const METHODS = {
   openTalents() {
     this._nav('talents', () => this.openTalents());
     const S = this.g.state;
-    const land = this.land, W = land ? 740 : 360, H = land ? 360 : 800;
+    const land = this.wide, W = land ? 740 : 360, H = land ? 360 : 800;
     // téléphone couché : l'arbre se lit de gauche à droite
     const X = (t) => (land ? t.y - 40 : t.x), Y = (t) => (land ? t.x : t.y);
     // pistes : du parent vers l'enfant, en courbe
@@ -422,7 +422,7 @@ const METHODS = {
     paint();
     // on arrive sur le talent à prendre
     const sel = tree.querySelector('.sel'), body = this.sheet.querySelector('.body');
-    if (sel && !this._backing) requestAnimationFrame(() => { body.scrollTop = this.land ? 0 : Math.max(0, sel.offsetTop - body.clientHeight * 0.45); });
+    if (sel && !this._backing) requestAnimationFrame(() => { body.scrollTop = this.wide ? 0 : Math.max(0, sel.offsetTop - body.clientHeight * 0.45); });
   },
   _lvlBadge() { this.$('h-lvl')?.classList.toggle('pts', meta.points > 0); },
 

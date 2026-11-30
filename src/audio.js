@@ -44,7 +44,7 @@ function ensure() {
   timer ||= setInterval(run, 60);
   return true;
 }
-function apply() { if (ctx) for (const k in bus) bus[k].gain.setTargetAtTime(LEVEL[vol[k]] * (k === 'music' ? 0.8 : 1), ctx.currentTime, 0.12); }
+function apply() { if (ctx) for (const k in bus) bus[k].gain.setTargetAtTime((LEVEL[vol[k]] ?? 0.75) * (k === 'music' ? 0.8 : 1), ctx.currentTime, 0.12); }
 
 let slow = 0;
 function run() {

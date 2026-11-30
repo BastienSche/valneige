@@ -174,7 +174,7 @@ export class HUD {
       this.modal.querySelector('.ok').addEventListener('click', () => reload());
     });
     g.on('combo', (c, st) => {
-      this.banner(`COMBO ${'★'.repeat(st)}`, `${c.name} : +${c.pct * st} % ${c.cats.map((k) => CAT_LABEL[k]).join(' et ')}`, c.icon, 'gold');
+      this.banner(`COMBO ${'★'.repeat(st)}`, `${c.name} : +${c.pct * st} % ${c.cats.map((k) => CAT_LABEL[k]).join(', ').replace(/, ([^,]*)$/, ' et $1')}`, c.icon, 'gold');
       sfx('combo');
       g.addXp(20 * st);
       this.extras?.fireworks(4);
@@ -227,6 +227,7 @@ export class HUD {
     this.ui = auto * (this.g.state.settings.ui || 1);
     document.documentElement.style.setProperty('--ui', this.ui.toFixed(3));
     this.land = this.w > this.h && this.h <= 560; // téléphone couché : panneaux sur le côté
+    this.wide = this.land || (this.w >= 800 && this.h > 560); // ordinateur : mêmes grands panneaux
     if (this.sheet?.classList.contains('open')) this._shift();
     else if (this.rig) this.rig.shiftTo = this.rig.shiftXTo = 0;
     if (this.sheet?.classList.contains('open')) this._fitTab();
@@ -961,7 +962,7 @@ export class HUD {
     const todo = OBJECTIVES.filter((o) => !done(o)), fini = OBJECTIVES.filter(done);
     const row = (o) => `<div class="card slim ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtShort(o.reward)}</span></div>`;
     this._open(`<header><span class="ico">🎯</span><h2>Objectifs · ${S.objectives.length}/${OBJECTIVES.length}</h2><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, this.land ? 10 : 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > (this.land ? 10 : 6) ? `<p class="desc center">et ${todo.length - (this.land ? 10 : 6)} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis">${this._questHtml()}</section><section data-tab="🔓 Niveaux">${this._unlockHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
+      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, this.wide ? 10 : 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > (this.wide ? 10 : 6) ? `<p class="desc center">et ${todo.length - (this.wide ? 10 : 6)} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis">${this._questHtml()}</section><section data-tab="🔓 Niveaux">${this._unlockHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
   }
 
   // ─── bilan ───
