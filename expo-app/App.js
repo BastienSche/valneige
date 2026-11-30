@@ -1,7 +1,7 @@
 // Valneige dans Expo : le jeu (compilé en un seul fichier par « npm run expo ») tourne dans une vue plein écran,
 // l'application lui apporte les vibrations, une sauvegarde durable et la partie du Mac.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
@@ -56,6 +56,12 @@ export default function App() {
     setPage((p) => ({ n: (p?.n || 0) + 1, html }));
   }, []);
   useEffect(() => { load(); }, [load]);
+  // au cas où le jeu ne préviendrait pas : on finit toujours par le montrer
+  useEffect(() => {
+    if (!page) return undefined;
+    const t = setTimeout(() => setReady(true), 20000);
+    return () => clearTimeout(t);
+  }, [page]);
 
   useEffect(() => {
     const call = (js) => web.current?.injectJavaScript(`try{${js}}catch(e){};true;`);
@@ -117,7 +123,13 @@ export default function App() {
           webviewDebuggingEnabled={__DEV__}
         />
       )}
-      {!ready && <View style={styles.wait} pointerEvents="none"><ActivityIndicator size="large" color="#ffffff" /></View>}
+      {!ready && (
+        <View style={styles.wait} pointerEvents="none">
+          <Image source={require('./assets/logo.png')} style={styles.icon} />
+          <Text style={styles.title}>Valneige</Text>
+          <ActivityIndicator size="large" color="#ffffff" />
+        </View>
+      )}
     </View>
   );
 }
@@ -125,4 +137,6 @@ export default function App() {
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: '#0f1c33' },
   wait: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#0f1c33', alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 112, height: 112, borderRadius: 26 },
+  title: { color: '#ffffff', fontSize: 30, fontWeight: '800', marginTop: 16, marginBottom: 22 },
 });

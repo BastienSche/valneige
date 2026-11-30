@@ -92,8 +92,10 @@ export function onLifecycle({ leave, back }) {
 
 export function hideSplash() {
   if (native) SplashScreen.hide().catch(() => {});
-  if (expo) post('ready');
 }
+
+/** le jeu s'affiche : l'application Expo peut retirer son écran de chargement */
+export function started() { if (expo) requestAnimationFrame(() => requestAnimationFrame(() => post('ready'))); }
 
 /** relance le jeu ; dans Expo la page n'a pas d'adresse, c'est l'application qui la recharge */
 export function reload(clean = false) {

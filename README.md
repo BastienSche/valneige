@@ -23,6 +23,7 @@ Sur l'iPhone, dans Safari : Partager → « Sur l'écran d'accueil » pour jouer
 
 - Le Wi-Fi bloque les appareils entre eux : `npm run expo -- --tunnel`.
 - Reprendre la partie du Mac : lance aussi `npm run dev`, ouvre le jeu, **Réglages → 📱 Continuer sur mon iPhone**, puis ouvre le jeu dans Expo Go : il propose la partie (pendant 20 minutes).
+- Le bouton bleu ⚙️ d'Expo Go gêne : glisse-le ailleurs, ou touche-le puis coupe « Tools button ».
 - Le Mac doit rester allumé avec `npm run expo` quand on ouvre le jeu.
 - `scripts/expo.mjs` compile le jeu en un seul fichier (`expo-app/game.js`, non versionné) ; `expo-app/App.js` ajoute vibrations, sauvegarde durable, écran qui ne s'éteint pas et bouton retour Android.
 - Workflow « Expo Go » : ouvre le jeu dans un iPhone simulé et garde des captures.

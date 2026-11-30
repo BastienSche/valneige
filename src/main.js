@@ -12,7 +12,7 @@ import { Hazards } from './hazards.js';
 import { CameraRig } from './controls.js';
 import { HUD } from './ui/hud.js';
 import { sfx, unlockAudio, setSound, setMusic, setWind, pauseAudio, resumeAudio } from './audio.js';
-import { mobile, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload } from './native.js';
+import { mobile, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started } from './native.js';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
@@ -235,6 +235,7 @@ function start() {
 
   const loading = document.getElementById('loading');
   loading.classList.add('out');
+  started();
   setTimeout(() => loading.remove(), 900);
   hud.welcome();
   hud.receive?.();
@@ -268,5 +269,6 @@ setTimeout(async () => {
     console.error(e);
     const s = document.querySelector('.loading-sub');
     if (s) s.textContent = 'Impossible de démarrer la 3D : ' + e.message;
+    started();
   }
 }, 80);

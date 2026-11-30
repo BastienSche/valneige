@@ -62,14 +62,15 @@ jobs:
           URL=$(curl -s -H 'expo-platform: ios' http://localhost:8081/ | python3 -c "import json,sys; print(json.load(sys.stdin)['launchAsset']['url'])")
           curl -s --max-time 300 -o /dev/null -w 'paquet %{http_code} %{size_download} octets\n' "$URL"
           xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
-          for t in 20 40 75 120 170; do
+          SECONDS=0
+          for t in 12 25 50 80 120; do
             while [ $SECONDS -lt $t ]; do sleep 1; done
             xcrun simctl io "$UDID" screenshot "shots/$t.png" > /dev/null 2>&1 || true
           done
           xcrun simctl terminate "$UDID" host.exp.Exponent || true
           sleep 3
           xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
-          sleep 50
+          sleep 70
           xcrun simctl io "$UDID" screenshot shots/relance.png || true
           tail -30 expo.log
       - uses: actions/upload-artifact@v4
