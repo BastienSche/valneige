@@ -1068,3 +1068,6 @@ button { -webkit-user-select: none; user-select: none; }
   .obtns { display: flex; flex-direction: row-reverse; gap: 10px; }
   .obtns .big { flex: 1; margin: 0; }
 }
+
+.volrow { margin-bottom: 12px; }
+@media (orientation: landscape) and (max-height: 560px) { .volrow { display: flex; align-items: center; gap: 12px; } .volrow > span { flex: none; width: 104px; margin: 0; font-size: 14px; } .volrow .seg { flex: 1; } }

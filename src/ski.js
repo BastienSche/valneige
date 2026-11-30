@@ -731,7 +731,7 @@ export class SkiRun {
       this.course = null;
     }
     setMusicMode('calm');
-    setWind(0.08);
+    setWind(0);
   }
 }
 

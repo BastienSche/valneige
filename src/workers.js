@@ -4,6 +4,7 @@ import { ECON } from './config.js';
 import { fmtShort } from './util.js';
 import { works, worked, flushBank } from './shop/bank.js';
 import { WORKERS } from './shop/catalog.js';
+import { hush } from './audio.js';
 
 export class Staff {
   constructor(game, hud, extras, hazards) {
@@ -42,14 +43,16 @@ export class Staff {
         if (got) { worked('lea', 1, got); this.say('lea', best.pos, '+' + fmtShort(got)); }
       }
       const gf = this.x.gifts.find((x) => x.landed && x.t > 11);
-      if (gf) { worked('lea', 1); this.x.openGift(gf); }
+      if (gf) { worked('lea', 1); hush(() => this.x.openGift(gf)); }
     }
 
     // Bjorn : le yéti
     const y = this.x.yeti;
     if (works('bjorn') && y && !y.flee && y.t > 4 && this._every('bjorn', 2, dt)) {
       const hp = y.hp, before = S.today.revenue.bonus || 0;
-      this.x.hitYeti();
+      const shake = this.hud.rig.shake;
+      hush(() => this.x.hitYeti());
+      this.hud.rig.shake = shake;
       if (y.hp < hp) this.say('bjorn', this.x.ym.position, '💥');
       if (y.flee) worked('bjorn', 1, Math.max(0, (S.today.revenue.bonus || 0) - before));
     }
@@ -82,7 +85,7 @@ export class Staff {
         const i = G.info(k, id);
         if (i.upCost != null && i.upCost <= S.money * 0.2 && i.upCost < (best?.upCost ?? Infinity)) best = i;
       }
-      if (best && G.upgrade(best.kind, best.id)) {
+      if (best && hush(() => G.upgrade(best.kind, best.id))) {
         worked('rosa');
         const e = best.kind === 'plot' ? G.world.plots[best.id] : best.kind === 'lift' ? G.world.lifts[best.id] : G.world.slopes[best.id];
         const p = e?.pos || e?.base || e?.mid;

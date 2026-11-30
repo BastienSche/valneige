@@ -4,7 +4,7 @@ import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
 import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible, fauxPaiement, faussesPubs, basculeFaux } from '../triche.js'; // triche
-import { setSound, setMusic, sfx } from '../audio.js';
+import { setVolumes, songTitle, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer, view, canFull, inFull, goFull, leaveFull } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
@@ -173,7 +173,7 @@ export class HUD {
     });
     g.on('combo', (c, st) => {
       this.banner(`COMBO ${'★'.repeat(st)}`, `${c.name} : +${c.pct * st} % ${c.cats.map((k) => CAT_LABEL[k]).join(' et ')}`, c.icon, 'gold');
-      sfx('level');
+      sfx('combo');
       g.addXp(20 * st);
       this.extras?.fireworks(4);
     });
@@ -496,7 +496,6 @@ export class HUD {
         c.classList.remove('pulse');
         void c.offsetWidth;
         c.classList.add('pulse');
-        sfx('coin');
       };
     }
   }
@@ -1009,7 +1008,9 @@ export class HUD {
       <div class="body"><section data-tab="🎮 Jeu">
         <div class="sec">Nom de la station</div>
         <input class="field" id="o-name" maxlength="14" value="${esc(S.name)}" autocomplete="off" enterkeyhint="done" />
-        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div><button class="big alt" id="o-ui"></button></section><section data-tab="👆 Aide">
+        <div class="row2"><button class="big alt" id="o-q"></button><button class="big alt" id="o-ui"></button></div>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</section><section data-tab="🎵 Son">
+        ${[['music', '🎵 Musique'], ['fx', '🔔 Effets'], ['amb', '🌬️ Ambiance']].map(([k, t]) => `<div class="optrow volrow"><span>${t}</span><div class="seg" data-vol="${k}">${['Coupé', 'Bas', 'Moyen', 'Fort'].map((l, n) => `<button data-n="${n}">${l}</button>`).join('')}</div></div>`).join('')}
+        <p class="desc center" id="o-song"></p></section><section data-tab="👆 Aide">
         ${canFull ? '<button class="big alt" id="o-full"></button>' : ''}${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
@@ -1021,8 +1022,9 @@ export class HUD {
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
-      q('o-sound').textContent = S.settings.sound ? '🔊 Son activé' : '🔇 Son coupé';
-      q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
+      const V = (S.settings.vol ||= { music: 2, fx: 2, amb: 2 });
+      this.sheet.querySelectorAll('[data-vol]').forEach((g) => [...g.children].forEach((b) => b.classList.toggle('on', +b.dataset.n === V[g.dataset.vol])));
+      q('o-song').textContent = V.music && songTitle() ? `♫ ${songTitle()}` : '';
       q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
       q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
       q('o-niv').textContent = `🧪 Niveau ∞ : ${tricheNivOn() ? 'activé' : 'coupé'}`; // triche
@@ -1037,8 +1039,7 @@ export class HUD {
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
     };
     ui();
-    q('o-sound').addEventListener('click', () => { S.settings.sound = !S.settings.sound; setSound(S.settings.sound); sfx('click'); ui(); });
-    q('o-music').addEventListener('click', () => { S.settings.music = !S.settings.music; setMusic(S.settings.music); sfx('click'); ui(); });
+    this.sheet.querySelectorAll('[data-vol] button').forEach((b) => b.addEventListener('click', () => { S.settings.vol[b.parentNode.dataset.vol] = +b.dataset.n; setVolumes(S.settings.vol); this.g.save(); sfx('click'); ui(); }));
     q('o-q').addEventListener('click', () => { S.settings.quality = S.settings.quality === 'high' ? 'low' : 'high'; this.onQuality?.(); sfx('click'); ui(); });
     q('o-ui').addEventListener('click', () => { const L = [0.85, 1, 1.15]; S.settings.ui = L[(L.indexOf(S.settings.ui || 1) + 1) % 3]; this.resize(); this.g.save(); sfx('click'); ui(); });
     q('o-v')?.addEventListener('click', () => { S.settings.haptics = !S.settings.haptics; setHaptics(S.settings.haptics); sfx('click'); ui(); });

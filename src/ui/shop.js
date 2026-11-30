@@ -28,6 +28,7 @@ const METHODS = {
     chip.addEventListener('click', () => { sfx('click'); this.openShop('gemmes'); });
     this.g.on('gems', (n, why) => {
       this.toast(`+${n} 💎 ${why}`, '', 'gold');
+      sfx('gem');
       chip.classList.remove('pulse');
       void chip.offsetWidth;
       chip.classList.add('pulse');
@@ -151,7 +152,7 @@ const METHODS = {
     if (!p) return;
     if (p.days) this.g.earn('bonus', niceMoney(dayProfit(this.g) * p.days));
     this.g.save();
-    sfx('level');
+    sfx('buy');
     this.extras?.fireworks(5);
     this._modal(`<h2>🎉 Merci !</h2><p class="sub">${esc(name)}</p><div class="box">${p.gems ? `<div class="kv"><span>💎 Gemmes</span><b class="num good">+${p.gems}</b></div>` : ''}${(p.workers || []).map((w) => `<div class="kv"><span>${WORKERS[w].icon} ${esc(WORKERS[w].name)}</span><b>${esc(WORKERS[w].job)}</b></div>`).join('')}${p.noads ? '<div class="kv"><span>🚫 Pubs entre les jours</span><b>Retirées</b></div>' : ''}${p.days30 ? `<div class="kv"><span>🎿 Carte de saison</span><b>${seasonDays()} jours</b></div>` : ''}${p.days ? '<div class="kv"><span>💰 Argent</span><b>Versé</b></div>' : ''}</div><button class="big ok">Super !</button>`);
   },
@@ -180,7 +181,7 @@ const METHODS = {
   },
   _hired(id) {
     const w = WORKERS[id];
-    sfx('level');
+    sfx('buy');
     this.extras?.fireworks(3);
     this.banner(`${w.name} EST LÀ !`, w.job, w.icon, 'gold');
   },

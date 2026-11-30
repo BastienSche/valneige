@@ -1,14 +1,32 @@
-// Sons synthétisés (aucun fichier) — démarre au premier toucher (contrainte iOS).
-import { haptic } from './native.js';
+// Son du jeu : tout est synthétisé, aucun fichier. Démarre au premier toucher (contrainte iOS).
+// Trois voies réglables (musique, effets, ambiance) → limiteur → sortie.
+import { haptic, mobile } from './native.js';
+import { makeKit, hz } from './sound/synth.js';
+import { makeMusic } from './sound/music.js';
+import { makeAmbience } from './sound/ambience.js';
 
-let ctx = null;
-let master = null;
-let wind = null;
-let enabled = true;
-let music = true;
-let musicGain = null;
-let mode = 'calm';
-let lastCoin = 0;
+const LEVEL = [0, 0.4, 0.75, 1.15]; // coupé, bas, moyen, fort
+let ctx = null, master = null, bus = {}, kits = {}, song = null, amb = null, tone = null;
+let world = 'valneige', vol = { music: 2, fx: 2, amb: 2 }, quiet = 0, mode = 'calm', timer = null, nextT = 0, ext = 0;
+let scene = { high: 0, near: 1, people: 0, night: false, weather: 'sun' };
+const last = {};
+
+/** assemble les voies dans un contexte (celui du jeu, ou hors ligne pour les mesures) */
+export function buildGraph(c, w, light = false) {
+  const lim = c.createDynamicsCompressor(), m = c.createGain(), b = {};
+  lim.threshold.value = -12; lim.knee.value = 10; lim.ratio.value = 6; lim.attack.value = 0.004; lim.release.value = 0.18;
+  m.gain.value = 0.9;
+  m.connect(lim).connect(c.destination);
+  for (const k of ['music', 'fx', 'amb']) { b[k] = c.createGain(); b[k].connect(m); }
+  // la musique passe dans un filtre : elle s'étouffe quand un menu est ouvert
+  const f = c.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 18000; f.Q.value = 0.4;
+  const mix = c.createGain();
+  mix.connect(f).connect(b.music);
+  // téléphone : écho plus court, c'est lui qui coûte le plus
+  const kit = makeKit(c, mix, (w === 'nordlys' || w === 'lune' || w === 'titan' ? 3.4 : 2.2) * (light ? 0.45 : 1)), fx = makeKit(c, b.fx, light ? 0.6 : 1.3);
+  return { master: m, bus: b, mix, filter: f, kit, fx, song: makeMusic(kit, w, 1 + (Date.now() % 97)), amb: makeAmbience(fx, b.amb, w) };
+}
 
 function ensure() {
   if (ctx) return true;
@@ -17,36 +35,29 @@ function ensure() {
   // se mélange à la musique du joueur et respecte le bouton silencieux
   if (navigator.audioSession) { try { navigator.audioSession.type = 'ambient'; } catch { /* ancien iOS */ } }
   ctx = new AC();
-  master = ctx.createGain();
-  master.gain.value = enabled ? 0.5 : 0;
-  master.connect(ctx.destination);
-  // vent d'ambiance
-  const len = ctx.sampleRate * 4;
-  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-  const d = buf.getChannelData(0);
-  let last = 0;
-  for (let i = 0; i < len; i++) {
-    last = (last + (Math.random() * 2 - 1) * 0.06) / 1.02;
-    d[i] = last * 2.2;
-  }
-  // raccord de boucle
-  for (let i = 0; i < 4000; i++) d[len - 4000 + i] = d[len - 4000 + i] * (1 - i / 4000) + d[i] * (i / 4000);
-  const src = ctx.createBufferSource();
-  src.buffer = buf;
-  src.loop = true;
-  const f = ctx.createBiquadFilter();
-  f.type = 'bandpass';
-  f.frequency.value = 420;
-  f.Q.value = 0.6;
-  wind = ctx.createGain();
-  wind.gain.value = 0.008;
-  src.connect(f).connect(wind).connect(master);
-  src.start();
-  musicGain = ctx.createGain();
-  musicGain.gain.value = music ? 0.55 : 0;
-  musicGain.connect(master);
-  startMusic();
+  const g = buildGraph(ctx, world, mobile);
+  ({ master, bus, song, amb } = g);
+  kits = { music: g.kit, fx: g.fx };
+  tone = { f: g.filter, mix: g.mix };
+  apply();
+  nextT = ctx.currentTime + 0.4;
+  timer ||= setInterval(run, 60);
   return true;
+}
+function apply() { if (ctx) for (const k in bus) bus[k].gain.setTargetAtTime(LEVEL[vol[k]] * (k === 'music' ? 0.8 : 1), ctx.currentTime, 0.12); }
+
+let slow = 0;
+function run() {
+  if (!ctx || ctx.state !== 'running') { nextT = ctx ? ctx.currentTime + 0.1 : 0; return; }
+  if (vol.music) {
+    if (nextT < ctx.currentTime - 0.5) nextT = ctx.currentTime + 0.05;
+    while (nextT < ctx.currentTime + 0.28) {
+      const t = nextT;
+      nextT += song.beat();
+      song.tick(t);
+    }
+  } else nextT = ctx.currentTime + 0.1;
+  if (vol.amb && ++slow % 5 === 0) amb.update({ ...scene, ext, quiet: mode === 'ski' });
 }
 
 export function unlockAudio() {
@@ -54,134 +65,87 @@ export function unlockAudio() {
   // « interrupted » : état propre à iOS après un appel ou Siri
   if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
 }
-
 export function pauseAudio() { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); }
 export function resumeAudio() { if (ctx && ctx.state !== 'closed') ctx.resume().catch(() => {}); }
 
-export function setSound(on) {
-  enabled = on;
-  if (master) master.gain.value = on ? 0.5 : 0;
+/** monde joué : choisit la partition (avant le premier toucher) */
+export function setWorld(id) { world = id; }
+/** volumes 0 à 3 : { music, fx, amb } */
+export function setVolumes(v) { vol = { ...vol, ...v }; apply(); }
+/** anciens réglages (son et musique oui/non) → volumes */
+export function volumesOf(s) {
+  if (s.vol) return s.vol;
+  return { music: s.sound === false || s.music === false ? 0 : 2, fx: s.sound === false ? 0 : 2, amb: s.sound === false ? 0 : 2 };
 }
+export const songTitle = () => song?.song.title || '';
 
-export function setWind(v) {
-  if (wind) wind.gain.setTargetAtTime(v * 0.14, ctx.currentTime, 0.8);
+/** ce qui se passe : { hour, night, weather, visitors, dist, menu, alert, paused } */
+export function setScene(s) {
+  scene = { high: Math.min(1, Math.max(0, (s.dist - 130) / 320)), near: Math.min(1, Math.max(0, 1 - (s.dist - 50) / 190)), people: Math.min(1, s.visitors / 220), night: s.night, weather: s.weather };
+  if (!song) return;
+  song.mode = mode;
+  song.level = s.night ? 0 : s.hour < 9.5 || s.hour > 17.5 ? 1 : s.visitors > 170 ? 3 : 2;
+  song.alert = s.alert && mode !== 'ski' ? 1 : 0;
+  const t = ctx.currentTime;
+  tone.f.frequency.setTargetAtTime(s.menu ? 1500 : s.paused ? 2600 : 18000, t, 0.18);
+  tone.mix.gain.setTargetAtTime(s.menu ? 0.72 : 1, t, 0.25);
 }
+export function setMusicMode(m) {
+  if (m === mode) return;
+  mode = m;
+  if (song) { song.mode = m; song.step = 0; song.section = 0; }
+}
+/** vent de la vitesse (ski) */
+export function setWind(v) { ext = Math.max(0, Math.min(1, (v - 0.1) * 1.4)); }
 
-function tone(freq, t0, dur, { type = 'sine', vol = 0.2, to = null, out = master } = {}) {
-  const o = ctx.createOscillator();
-  const g = ctx.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, t0);
-  if (to) o.frequency.exponentialRampToValueAtTime(to, t0 + dur);
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g).connect(out);
-  o.start(t0);
-  o.stop(t0 + dur + 0.02);
-}
+/** exécute f sans aucun son ni vibration : ce que les ouvriers font tout seuls */
+export function hush(f) { quiet++; try { return f(); } finally { quiet--; } }
+
+// ───────── effets ─────────
+const MIN = { click: 0.04, hover: 0.07, coin2: 0.05, error: 0.12, build: 0.25, win: 0.35, level: 0.8, timber: 0.06, hit: 0.08, boom: 0.06, open: 0.12 };
+const duck = (k, sec) => { if (!tone) return; const g = tone.mix.gain, t = ctx.currentTime; g.cancelScheduledValues(t); g.setTargetAtTime(k, t, 0.05); g.setTargetAtTime(1, t + sec, 0.5); };
+const near = (f, k = 0.03) => f * (1 + (Math.random() * 2 - 1) * k);
+
+/** effets : (kit, instant, n, partition) ; exportés pour les mesures */
+export const FX = {
+  click: (K, t) => { K.wood(t, 0.1, near(640)); },
+  hover: (K, t) => { K.wood(t, 0.02, 1150); },
+  open: (K, t) => { K.burst(t, 0.035, 0.14, 1400, 0.7); K.wood(t + 0.03, 0.05, 820); },
+  error: (K, t) => { K.tom(t, 0.12, 150); K.tom(t + 0.09, 0.1, 118); },
+  coin2: (K, t, n) => { const m = 88 + [0, 2, 4, 7, 9, 12][n % 6]; K.box(hz(m), t, 0.1, 0.07); K.box(hz(m + 7), t + 0.05, 0.1, 0.05); },
+  gem: (K, t) => [0, 4, 7, 11, 16].forEach((d, i) => K.bell(hz(84 + d), t + i * 0.055, 0.2, 0.035, i * 0.2 - 0.4)),
+  buy: (K, t, n, M) => { K.burst(t, 0.06, 0.1, 3000, 1); M.sting(t + 0.05, [0, 2, 4, 7, 9], 'bell', 0.06, 0.08); },
+  build: (K, t, n, M) => { [0, 0.13, 0.26].forEach((d, i) => { K.burst(t + d, 0.1, 0.07, 1900, 1.2, 'bandpass', 0.15); K.tom(t + d, 0.1, 170 - i * 12); }); M.sting(t + 0.36, [0, 2, 4], 'pluck', 0.1, 0.08); },
+  win: (K, t, n, M) => M.sting(t, [0, 2, 4, 7], 'box', 0.14, 0.085),
+  combo: (K, t, n, M) => { M.sting(t, [0, 4, 2, 7, 4, 9], 'bell', 0.07, 0.075); },
+  level: (K, t, n, M) => { M.sting(t, [0, 2, 4, 7], 'brass', 0.07, 0.13, 0); M.sting(t + 0.5, [7, 9, 11, 14], 'bell', 0.07, 0.09, 0); K.clap(t + 0.5, 0.08); K.kick(t + 0.5, 0.2); },
+  day: (K, t, n, M) => { M.sting(t, [0, 4, 7], 'bell', 0.08, 0.3, 0); },
+  tick: (K, t) => { K.wood(t, 0.16, 760); },
+  go: (K, t, n, M) => { M.sting(t, [0, 4, 7, 11], 'brass', 0.06, 0, 0); K.kick(t, 0.25); },
+  gate: (K, t, n) => { const m = 72 + Math.min(14, n); K.box(hz(m), t, 0.2, 0.16); K.box(hz(m + 4), t + 0.06, 0.2, 0.12); },
+  boost: (K, t) => { const g = K.amp(t, 0.1, 0.07, 0.25, 0.3, 0.2), o = K.osc('sawtooth', 160, t, g.end, g); o.frequency.exponentialRampToValueAtTime(900, t + 0.45); K.burst(t, 0.09, 0.5, 2200, 0.5); },
+  jump: (K, t) => { const g = K.amp(t, 0.01, 0.13, 0.06, 0.14, 0.15), o = K.osc('triangle', 300, t, g.end, g); o.frequency.exponentialRampToValueAtTime(740, t + 0.18); K.burst(t, 0.05, 0.12, 3600, 0.8); },
+  land: (K, t) => { K.tom(t, 0.24, 62); K.burst(t, 0.1, 0.22, 1100, 0.5, 'lowpass'); },
+  hit: (K, t) => { K.tom(t, 0.2, near(110, 0.1)); K.burst(t, 0.12, 0.14, 1500, 0.8); },
+  crash: (K, t) => { K.tom(t, 0.22, 70); K.burst(t, 0.22, 0.6, 900, 0.5, 'lowpass', 0.3); K.burst(t + 0.1, 0.1, 0.4, 3000, 0.8); },
+  roar: (K, t) => { const g = K.amp(t, 0.12, 0.16, 0.5, 0.6, 0.5), n = K.lp(520, 2); n.connect(g); for (const d of [-14, 0, 17]) { const o = K.osc('sawtooth', 118, t, g.end, n, d); o.frequency.linearRampToValueAtTime(150, t + 0.2); o.frequency.exponentialRampToValueAtTime(58, t + 1); } K.burst(t, 0.1, 0.9, 380, 1, 'bandpass', 0.4); },
+  quake: (K, t) => { K.burst(t, 0.26, 1.4, 190, 0.6, 'lowpass', 0.4); for (let i = 0; i < 7; i++) { K.tom(t + i * 0.52 + Math.random() * 0.2, 0.2 - i * 0.02, 46 + Math.random() * 14); K.burst(t + i * 0.5, 0.12, 0.9, 260 + Math.random() * 300, 0.6, 'lowpass', 0.3); } },
+  chop: (K, t) => [0, 0.16, 0.32].forEach((d) => { K.burst(t + d, 0.14, 0.07, 2300, 1, 'bandpass', 0.2); K.tom(t + d, 0.1, 190); }),
+  timber: (K, t) => { K.burst(t, 0.07, 0.3, 620, 0.6, 'lowpass', 0.2); K.tom(t + 0.05, 0.13, near(60, 0.15)); },
+  boom: (K, t) => { K.tom(t, 0.22, near(48, 0.2)); K.burst(t, 0.13, 0.7, near(700, 0.3), 0.5, 'lowpass', 0.4); },
+};
+const SOFT = { win: 0.6, level: 0.35, combo: 0.6, quake: 0.4, roar: 0.5, buy: 0.5, day: 0.5 };
 
 export function sfx(name, n = 0) {
+  if (quiet) return;
   haptic(name);
-  if (!ctx || !enabled || ctx.state !== 'running') return;
+  if (!ctx || !vol.fx || ctx.state !== 'running' || !FX[name]) return;
   const t = ctx.currentTime;
-  if (name === 'coin') {
-    if (t - lastCoin < 0.14) return;
-    lastCoin = t;
-    tone(1180, t, 0.09, { vol: 0.035 });
-    tone(1570, t + 0.06, 0.14, { vol: 0.03 });
-  } else if (name === 'coin2') {
-    const f = 880 * Math.pow(2, [0, 2, 4, 7, 9, 12][n % 6] / 12);
-    tone(f, t, 0.07, { type: 'square', vol: 0.045 });
-    tone(f * 1.5, t + 0.05, 0.16, { type: 'square', vol: 0.04 });
-  } else if (name === 'gate') {
-    const f = 523 * Math.pow(2, Math.min(12, n) / 12);
-    tone(f, t, 0.1, { type: 'triangle', vol: 0.16 });
-    tone(f * 1.26, t + 0.06, 0.16, { type: 'triangle', vol: 0.14 });
-  } else if (name === 'tick') tone(440, t, 0.14, { type: 'square', vol: 0.09 });
-  else if (name === 'go') [523, 784, 1047].forEach((f) => tone(f, t, 0.5, { type: 'square', vol: 0.07 }));
-  else if (name === 'boost') tone(180, t, 0.55, { type: 'sawtooth', vol: 0.09, to: 980 });
-  else if (name === 'jump') tone(300, t, 0.2, { type: 'triangle', vol: 0.16, to: 760 });
-  else if (name === 'land') { tone(150, t, 0.14, { vol: 0.2, to: 60 }); noise(t, 0.16, 0.12, 900); }
-  else if (name === 'hit') { tone(170, t, 0.16, { type: 'square', vol: 0.1, to: 70 }); noise(t, 0.2, 0.16, 1400); }
-  else if (name === 'crash') { tone(240, t, 0.5, { type: 'sawtooth', vol: 0.12, to: 48 }); noise(t, 0.5, 0.25, 800); }
-  else if (name === 'hover') tone(700, t, 0.03, { type: 'sine', vol: 0.025 });
-  else if (name === 'roar') { tone(130, t, 0.9, { type: 'sawtooth', vol: 0.2, to: 58 }); tone(95, t + 0.05, 1.0, { type: 'square', vol: 0.08, to: 50 }); }
-  else if (name === 'quake') { noise(t, 5.2, 0.3, 190); noise(t + 0.3, 4.4, 0.12, 700); tone(46, t, 5, { type: 'sawtooth', vol: 0.16, to: 30 }); [0.9, 1.8, 2.8, 3.7].forEach((d) => tone(70, t + d, 0.8, { vol: 0.2, to: 28 })); }
-  else if (name === 'chop') [0, 0.16, 0.32].forEach((d) => { noise(t + d, 0.09, 0.16, 2400); tone(210, t + d, 0.1, { type: 'square', vol: 0.09, to: 90 }); });
-  else if (name === 'timber') { noise(t, 0.32, 0.1, 620); tone(120, t, 0.22, { vol: 0.14, to: 46 }); }
-  else if (name === 'boom') { noise(t, 0.7, 0.16, 500); tone(90, t, 0.5, { vol: 0.2, to: 38 }); }
-  else if (name === 'level') [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, t + i * 0.11, 0.4, { type: 'square', vol: 0.075 }));
-  else if (name === 'click') tone(520, t, 0.06, { type: 'triangle', vol: 0.09 });
-  else if (name === 'build') {
-    tone(120, t, 0.3, { type: 'square', vol: 0.1, to: 55 });
-    [523, 659, 784, 1047].forEach((f, i) => tone(f, t + 0.18 + i * 0.09, 0.28, { type: 'triangle', vol: 0.14 }));
-  } else if (name === 'error') tone(220, t, 0.2, { type: 'sawtooth', vol: 0.06, to: 140 });
-  else if (name === 'win') [659, 784, 988, 1319].forEach((f, i) => tone(f, t + i * 0.1, 0.35, { type: 'triangle', vol: 0.13 }));
-  else if (name === 'day') [392, 523, 659].forEach((f, i) => tone(f, t + i * 0.16, 0.5, { vol: 0.1 }));
+  if (t - (last[name] ?? -9) < (MIN[name] || 0.03)) return; // jamais deux fois le même son collé
+  last[name] = t;
+  FX[name](kits.fx, t + 0.005, n, name === 'win' || name === 'level' || name === 'combo' || name === 'buy' || name === 'build' || name === 'day' || name === 'go' ? stingOn(kits.fx) : null);
+  if (SOFT[name]) duck(SOFT[name], name === 'level' || name === 'quake' ? 1.6 : 0.6);
 }
-
-function noise(t0, dur, vol, freq) {
-  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * dur), ctx.sampleRate);
-  const d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-  const src = ctx.createBufferSource();
-  src.buffer = b;
-  const f = ctx.createBiquadFilter();
-  f.type = 'lowpass';
-  f.frequency.value = freq;
-  const g = ctx.createGain();
-  g.gain.value = vol;
-  src.connect(f).connect(g).connect(master);
-  src.start(t0);
-}
-
-// ───────── musique générative (aucun fichier) ─────────
-const NOTE = (n) => 261.63 * Math.pow(2, n / 12);
-const CHORDS = [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12], [0, 4, 7], [4, 7, 11], [5, 9, 12], [7, 11, 14]];
-const TUNE = [12, null, 16, 14, 12, null, 9, null, 11, null, 14, 12, 11, null, 7, null, 12, null, 16, 19, 16, null, 14, 12, 14, null, 12, 11, 12, null, null, null];
-let step = 0;
-let nextT = 0;
-let timer = null;
-
-function startMusic() {
-  if (timer) return;
-  nextT = ctx.currentTime + 0.1;
-  timer = setInterval(() => {
-    if (!ctx || ctx.state !== 'running' || !music || !enabled) { nextT = ctx ? ctx.currentTime + 0.1 : 0; return; }
-    if (nextT < ctx.currentTime - 0.5) nextT = ctx.currentTime + 0.05;
-    while (nextT < ctx.currentTime + 0.25) {
-      playStep(step, nextT);
-      nextT += 60 / (mode === 'ski' ? 152 : 104) / 2;
-      step++;
-    }
-  }, 70);
-}
-
-function playStep(n, t) {
-  const bar = Math.floor(n / 8) % CHORDS.length;
-  const k = n % 8;
-  const ch = CHORDS[bar];
-  const ski = mode === 'ski';
-  // basse
-  if (k === 0 || k === 4 || (ski && k % 2 === 0)) tone(NOTE(ch[0] - 24 + (k === 4 ? 7 : 0)), t, 0.3, { type: 'triangle', vol: ski ? 0.16 : 0.12, out: musicGain });
-  // arpège façon boîte à musique
-  tone(NOTE(ch[(k * 2) % 3] + (k % 4 === 3 ? 12 : 0)), t, 0.35, { type: 'sine', vol: ski ? 0.05 : 0.045, out: musicGain });
-  // mélodie, une phrase sur deux
-  const m = TUNE[n % TUNE.length];
-  if (m !== null && Math.floor(n / 64) % 2 === (ski ? 0 : 1)) tone(NOTE(m), t, 0.32, { type: ski ? 'square' : 'triangle', vol: ski ? 0.035 : 0.06, out: musicGain });
-  // rythme
-  if (ski) {
-    if (k === 0 || k === 4) tone(130, t, 0.16, { vol: 0.24, to: 42, out: musicGain });
-    if (k === 2 || k === 6) noise(t, 0.1, 0.05, 5000);
-  } else if (k % 2 === 1) tone(5200, t, 0.03, { type: 'sine', vol: 0.006, out: musicGain });
-}
-
-export function setMusic(on) {
-  music = on;
-  if (musicGain) musicGain.gain.setTargetAtTime(on ? 0.55 : 0, ctx.currentTime, 0.2);
-}
-
-export function setMusicMode(m) {
-  mode = m;
-}
+/** les motifs sont dans la tonalité du morceau, mais joués sur la voie des effets */
+let stingKit = null;
+function stingOn(K) { stingKit ||= makeMusic(K, world, 5); return stingKit; }

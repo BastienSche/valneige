@@ -15,7 +15,7 @@ import { BATCHED } from './world/batch.js';
 import { Hazards } from './hazards.js';
 import { CameraRig } from './controls.js';
 import { HUD } from './ui/hud.js';
-import { sfx, unlockAudio, setSound, setMusic, setWind, pauseAudio, resumeAudio } from './audio.js';
+import { sfx, unlockAudio, setWorld, setVolumes, volumesOf, setScene, pauseAudio, resumeAudio } from './audio.js';
 import { mobile, native, expo, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started, view, measure, weak, canFull, goFull } from './native.js';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
@@ -86,11 +86,11 @@ function start() {
   applyQuality();
   hud.onQuality = applyQuality;
 
-  setSound(game.state.settings.sound);
-  setMusic(game.state.settings.music);
+  setWorld(ECON.id);
+  game.state.settings.vol = volumesOf(game.state.settings);
+  setVolumes(game.state.settings.vol);
   setHaptics(game.state.settings.haptics);
   game.on('sfx', sfx);
-  game.on('money', () => sfx('coin'));
   window.addEventListener('pointerdown', unlockAudio, { passive: true });
   window.addEventListener('touchend', unlockAudio, { passive: true });
 
@@ -179,7 +179,7 @@ function start() {
   let slowT = 0;
   let frames = 0;
   let slowRuns = 0;
-  let shadowTick = 0, tick = 0, pace = 16;
+  let sceneT = 0, shadowTick = 0, tick = 0, pace = 16;
   let lastFps = 0;
   // une erreur dans un morceau du jeu ne doit jamais figer les autres (three arrête sa boucle à la première exception)
   const seen = {};
@@ -222,6 +222,11 @@ function start() {
     }));
     safe(() => game.sim.render());
     safe(() => hud.update(dt));
+    sceneT += dt;
+    if (sceneT > 0.4) {
+      sceneT = 0;
+      safe(() => setScene({ hour: game.hour, night: game.isNight, weather: game.state.weather, visitors: game.sim.count, dist: rig.distance, menu: hud.sheet.classList.contains('open') || hud.modal.classList.contains('open'), alert: hazards.slides.length > 0 || hazards.erupt > 0 || (!!extras.yeti && !extras.yeti.flee), paused: game.state.speed === 0 }));
+    }
     // secousse de caméra
     let sx = 0, sy = 0;
     if (rig.shake > 0.01) {
@@ -251,7 +256,6 @@ function start() {
         if (lowDpr > (mobile ? 0.8 : 0.7)) { lowDpr -= 0.12; applyQuality(); }
         else if (game.state.settings.quality === 'high' && fps < 27) { game.state.settings.quality = 'low'; lowDpr = 0.9; applyQuality(); }
       }
-      setWind(0.06 + Math.min(0.16, Math.max(0, camera.position.y - 60) / 900));
       frames = 0;
       slowT = 0;
       frame.fps = fps;
