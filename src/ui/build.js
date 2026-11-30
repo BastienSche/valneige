@@ -5,7 +5,7 @@ import { sfx } from '../audio.js';
 import { COMBOS, CAT_LABEL, starsOf, stepFor, comboGain, combosFor, advise, goldGate } from '../advisor.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const CAT_ICON = { all: '✨', service: '🎟️', food: '🍽️', lodging: '🛏️', fun: '🎳', deco: '⛲' };
+const CAT_ICON = { service: '🎟️', food: '🍽️', lodging: '🛏️', fun: '🎳', deco: '⛲', all: '✨' };
 const CAT_SHORT = { all: 'Tout', service: 'Services', food: 'Restos', lodging: 'Hôtels', fun: 'Loisirs', deco: 'Déco' };
 const lvl = (n) => (n > 5 ? `★ ${n - 5}` : `Niv. ${n}`);
 
@@ -14,7 +14,7 @@ const METHODS = {
     this._nav('build', () => this.openBuild());
     this.sel = null;
     this.bview ||= 'new';
-    this.bcat ||= 'all';
+    this.bcat ||= Math.min(innerWidth, innerHeight) <= 500 ? 'service' : 'all';
     this._open(`
       <header><span class="ico">🏗️</span><h2>Construire</h2><b class="pill num" data-money></b><button class="close" aria-label="Fermer">✕</button></header>
       <div class="tabs four">${[['village', '🏘️', 'Village'], ['lift', '🚠', 'Remontées'], ['slope', '⛷️', 'Pistes'], ['massif', '🏔️', 'Agrandir']].map(([k, ic, t]) => `<button data-t="${k}"><i>${ic}</i>${t}<em class="num"></em></button>`).join('')}</div>
@@ -169,6 +169,9 @@ const METHODS = {
       c.addEventListener('click', () => this._show(o.act));
       body.append(c);
     });
+    // les idées les plus utiles, sans avoir à défiler
+    for (let k = list.length; k > 2 && body.scrollHeight > body.clientHeight + 2; k--) body.lastElementChild.remove();
+    this._more();
     if (!list.length) body.insertAdjacentHTML('beforeend', '<p class="desc center">Tout va bien ! Continue à gagner de l’argent.</p>');
     let last = -1, t0 = Date.now();
     const sig = () => advise(g).map((o) => o.key + o.ok).join();
@@ -240,7 +243,7 @@ const METHODS = {
       h += i.reqOk && blocked ? `<button class="big num${S.money >= g.typeInfo(type).cost ? '' : ' no'}" id="s-place">📍 Choisir l’endroit · ${fmtMoney(g.typeInfo(type).cost)}</button>` : i.reqOk ? `<button class="big num" id="s-buy"></button>${free ? '<div class="acts"><button id="s-place"><i>📍</i>Choisir un autre endroit</button></div>' : ''}` : `<button class="big no">🔒 Nécessite : ${esc(LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '')}</button>`;
       h += `<p class="desc top">${esc(i.desc)}</p>${this._links(links)}<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
     } else {
-      h += '<div class="grid num" id="s-live"></div>';
+      h += '<section data-tab="⚡ Gérer"><div class="grid num" id="s-live"></div>';
       if (kind === 'plot' && d.kind === 'ticket') h += '<div class="stepper"><button id="p-" aria-label="Baisser le prix">−</button><div class="v num"><b id="p-v"></b><small id="p-h"></small></div><button id="p+" aria-label="Augmenter le prix">+</button></div>';
       const gate = i.upCost != null ? goldGate(g, i.level) : 0;
       if (i.upCost != null) h += gate ? `<button class="big no">🔒 Niveau d’or : station niveau ${gate}</button>` : `<button class="big num up2" id="s-up"><span></span><small>${g.upgradeLines(kind, id).slice(0, 3).map(([a, b, c]) => `${a} ${esc(b)} → <b>${esc(c)}</b>`).join(' · ')}</small></button>`;
@@ -260,10 +263,10 @@ const METHODS = {
       h += seg.map((o) => `<div class="optrow"><span>${o.label}<small></small></span><div class="seg" data-k="${o.k}">${o.v.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div></div>`).join('');
       if (kind === 'slope' && this.hazards?.exposed(W.slopes[id])) h += '<div class="optrow"><span>❄️ Risque d’avalanche <b class="num" id="f-risk"></b></span><i class="meter wide risk"><i id="f-riskm"></i></i><button class="big warn" id="f-purge"></button></div>';
       // détails
-      h += this._links(links);
-      h += `<div class="sec">📊 Rendement</div><div id="f-chart"></div><div class="box" id="f-yield"></div>`;
+      h += `${this._links(links)}</section>`;
+      h += `${isDeco ? '' : '<section data-tab="📊 Rendement"><div id="f-chart"></div><div class="box cells" id="f-yield"></div></section>'}<section data-tab="ℹ️ Infos">`;
       if (i.upCost != null) h += `<div class="sec">⬆️ ${i.level >= 5 ? `Niveau d’or ${i.level - 4}` : `Niveau ${i.level + 1}`}</div><div class="box">${g.upgradeLines(kind, id).map(([a, b, c]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)} <span class="up">→ ${esc(c)}</span></b></div>`).join('')}${this._payback(kind, id, i)}</div>`;
-      h += `<div class="sec">ℹ️ À propos</div><p class="desc">${esc(i.desc)}</p>`;
+      h += `<p class="desc">${esc(i.desc)}</p></section>`;
     }
     this._open(h + '</div>', 'info');
     const q = (x) => this.sheet.querySelector(x);
@@ -310,6 +313,7 @@ const METHODS = {
       }
     };
     this.live();
+    this._fitTab();
     if (!stay && !(kind === 'plot' && W.plots[id].blocked)) this._focus(kind, id);
   },
 

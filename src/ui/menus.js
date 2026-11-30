@@ -7,6 +7,7 @@ import { CAMPAIGNS, questDef } from '../progress.js';
 import { heightAt, slopeAt, normalAt } from '../world/terrain.js';
 import { fmtMoney, fmtShort, clamp } from '../util.js';
 import { sfx } from '../audio.js';
+import { readJournal } from '../journal.js';
 import { native, expo, standalone, reload, hostTransfer, transferSeen } from '../native.js';
 import { estimate, gainText, gained, gainedAll } from '../skills.js';
 import { backups, exportCode, readCode, applyImport, restoreBackup } from '../saves.js';
@@ -84,6 +85,7 @@ const METHODS = {
         if (box) box.innerHTML = html;
         const ch = this.sheet.querySelector('#f-chart');
         if (ch) ch.innerHTML = this._mini(y.hist, kind);
+        this._fitTab();
       }
       const rk = this.sheet.querySelector('#f-risk');
       if (rk) {
@@ -268,6 +270,14 @@ const METHODS = {
         b.textContent = 'Remplacer ma partie par celle-ci';
       } catch (e) { m.textContent = '⚠️ ' + (e.message || 'Texte incorrect'); sfx('error'); }
     });
+  },
+
+  openJournal() {
+    this._nav('journal', () => this.openJournal());
+    const L = readJournal().reverse();
+    this._open(`<header><span class="ico">🩺</span><h2>Journal</h2>${CLOSE}</header><div class="body"><p class="desc">${L.length ? 'Les anomalies notées par le jeu. Copie ce texte pour les faire corriger.' : 'Rien à signaler : aucune anomalie notée.'}</p>${L.length ? `<textarea class="code" readonly></textarea>` : ''}</div>`, 'info');
+    const ta = this.sheet.querySelector('textarea');
+    if (ta) ta.value = L.map((x) => `${new Date(x.t).toLocaleString('fr-FR')} ${x.what}\n${x.at}`).join('\n\n');
   },
 
   openBackups() {

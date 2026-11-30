@@ -107,7 +107,7 @@ export class VisitorSim {
     } else v.pos.set(BUS_STOP.x + rand(-4, 4), 0, BUS_STOP.z + rand(-1, 1));
     const pkId = G.idsOf('parking')[0];
     const pf = pkId && !opts.guest ? G.opt('plot', pkId).fee : 0;
-    if (pf) { G.earn('parking', pf * 2 * G.mult, this.world.plots[pkId]); v.sat -= pf * 1.3; }
+    if (pf && !opts.quiet) { G.earn('parking', pf * 2 * G.mult, this.world.plots[pkId]); v.sat -= pf * 1.3; }
     v.pos.y = heightAt(v.pos.x, v.pos.z);
     this.list.push(v);
     G.state.today.visitors++;
@@ -555,8 +555,8 @@ export class VisitorSim {
         this._stepSki(v, a, dt);
         break;
       case 'lodge':
-        G.lodgeVisitor(v, a.id);
-        this.finish(v);
+        if (G.lodgeVisitor(v, a.id)) this.finish(v);
+        else { v.lodger = false; v.action = null; v.plan = this._planLeave(v); }
         break;
       case 'exit':
         this.finish(v);
@@ -866,6 +866,7 @@ export class VisitorSim {
       if (!a || !(test(v, a) || v.plan.some((p) => test(v, p)))) continue;
       if (a.slope) a.slope.skiers--;
       if (a.lift) a.lift.leaveQueue(v);
+      if (a.f) a.f.leave(v);
       v.action = null;
       v.plan = [];
       v.zone = 'snow';

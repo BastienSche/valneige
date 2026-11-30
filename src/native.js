@@ -9,7 +9,7 @@ export const native = Capacitor.isNativePlatform();
 /** données posées par l'application Expo (expo-app/App.js) : { saves, transfer } */
 const host = window.__expo || null;
 export const expo = !!host && !!window.ReactNativeWebView;
-const post = (t, o) => { try { window.ReactNativeWebView.postMessage(JSON.stringify({ t, ...o })); } catch { /* application fermée */ } };
+export const post = (t, o) => { if (!expo) return; try { window.ReactNativeWebView.postMessage(JSON.stringify({ t, ...o })); } catch { /* application fermée */ } };
 const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 export const standalone = native || expo || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;

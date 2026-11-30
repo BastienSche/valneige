@@ -14,7 +14,8 @@ import { smoothRun } from './world/router.js';
 import { GroundPath } from './world/paths.js';
 import { PlotEntity } from './world/world.js';
 import { placeError } from './place.js';
-import { backup, backups } from './saves.js';
+import { backup, backups, healthy, repair } from './saves.js';
+import { note } from './journal.js';
 import { limitOf, goldGate, copyWeight, refreshCombos, COMBOS } from './advisor.js';
 
 const OPT0 = {};
@@ -59,6 +60,7 @@ export class Game {
     this.station = ECON.id;
     this.sid = Math.random().toString(36).slice(2); // cet onglet
     this.lastSeen = 0;
+    this.incomeWindow = [];
     this.handlers = {};
     this.comboMul = {};
     this.comboStars = {};
@@ -72,7 +74,6 @@ export class Game {
     this._afterLoad();
     this._objT = 0;
     this._saveT = 0;
-    this.incomeWindow = [];
   }
 
   // ────────── évènements ──────────
@@ -92,6 +93,7 @@ export class Game {
       if (s.v !== 1) throw new Error('version ' + s.v);
       const f = freshState();
       this.state = { ...f, ...s, today: { ...newDay(), ...s.today }, settings: { ...f.settings, ...s.settings }, totals: { ...f.totals, ...s.totals }, custom: { ...f.custom, ...s.custom } };
+      this.repaired = repair(this.state, f, this.key);
       this.hadSave = true;
       this.lastSeen = s.savedAt || 0;
     };
@@ -121,9 +123,20 @@ export class Game {
       this.emit('stale');
       return;
     }
+    this._health();
     this.lastSeen = this.state.savedAt = Date.now();
     this.state.sid = this.sid;
     storeSave(this.key, JSON.stringify(this.state));
+  }
+
+  /** aucune valeur invalide ne part dans la sauvegarde : on reprend la dernière bonne */
+  _health() {
+    const S = this.state;
+    if (healthy(S)) { this._good = { money: S.money, day: S.day, minutes: S.minutes, rating: S.rating, ticketPrice: S.ticketPrice, xp: S.xp, level: S.level, earned: S.totals.earned }; return; }
+    const bad = Object.keys(this._good || {}).filter((k) => k !== 'earned' && !Number.isFinite(S[k]));
+    note('Valeur invalide : ' + bad.join(', '));
+    for (const k of bad) S[k] = this._good[k];
+    if (!Number.isFinite(S.totals.earned)) S.totals.earned = this._good?.earned || 0;
   }
 
   backupNow(why) { backup(this.key, JSON.stringify(this.state), why); }
@@ -160,7 +173,7 @@ export class Game {
   awayGains(secs) {
     const S = this.state;
     const last = S.history[S.history.length - 1];
-    secs = clamp(secs, 0, 4 * 3600);
+    secs = clamp(Number.isFinite(secs) ? secs : 0, 0, 4 * 3600);
     this.offline = null;
     if (!last || last.profit <= 0 || secs <= 120) return false;
     const gain = Math.round((last.profit / 330) * secs * 0.05 * (1 + 0.3 * talent('nuit')));
@@ -186,7 +199,7 @@ export class Game {
       const n = Math.min(this.capacity() * 0.6, 8 + this.arrivalRate() * 110, 160);
       const lifts = Object.values(this.world.lifts).filter((l) => l.built);
       for (let i = 0; i < n; i++) {
-        const v = this.sim.spawn();
+        const v = this.sim.spawn({ quiet: true });
         if (!v) break;
         S.today.visitors--;
         S.totals.visitors--;
@@ -376,6 +389,7 @@ export class Game {
   // ────────── expérience ──────────
   addXp(n) {
     const S = this.state;
+    if (!Number.isFinite(n)) { note('Expérience invalide'); return; }
     S.xp += n * (1 + 0.07 * talent('savoir'));
     this._tg('savoir', n * 0.07 * talent('savoir'));
     let up = 0;
@@ -574,6 +588,7 @@ export class Game {
       delete this.facilities[id];
       delete S.plots[id];
       delete S.guests[id];
+      delete this.reserved[id];
       this.tips?.delete(e);
       e.clear();
       if (e.plot.custom) {
@@ -917,7 +932,7 @@ export class Game {
     return true;
   }
 
-  setTicketPrice(p) { this.state.ticketPrice = clamp(Math.round(p), 5 * ECON.mult, 900 * ECON.mult); }
+  setTicketPrice(p) { if (Number.isFinite(p)) this.state.ticketPrice = clamp(Math.round(p), 5 * ECON.mult, 900 * ECON.mult); }
 
   /** gain réel dû à une compétence */
   _tg(id, n) {
@@ -927,6 +942,7 @@ export class Game {
     D[id] = (D[id] || 0) + n;
   }
   _spend(c) {
+    if (!Number.isFinite(c)) { note('Dépense invalide'); return; }
     this.state.money -= c;
     const r = talent('archi');
     if (r) this._tg('archi', (c / this.disc()) * 0.03 * r);
@@ -934,6 +950,7 @@ export class Game {
 
   earn(cat, amount, ent = null) {
     const S = this.state;
+    if (!Number.isFinite(amount)) { note('Recette invalide : ' + cat); return; }
     const trade = cat !== 'bonus' && cat !== 'filiales';
     if (S.boost > 0 && trade) amount *= 2;
     if (trade) {
@@ -991,8 +1008,10 @@ export class Game {
     return id ? { id, door: this.world.plots[id].door } : null;
   }
   reserveLodging(id) { this.reserved[id] = (this.reserved[id] || 0) + 1; }
+  /** faux si l'hébergement a été vendu ou fermé entre-temps */
   lodgeVisitor(v, id) {
     const e = this.world.plots[id];
+    if (!e || !this.state.plots[id] || !this.beds(id)) return false;
     const price = this.nightPrice(id);
     const ratio = this.opt('plot', id).price || 1;
     v.sat -= (ratio - 1) * 8;
@@ -1000,10 +1019,12 @@ export class Game {
     this.state.guests[id] = (this.state.guests[id] || 0) + 1;
     this.state.today.guests++;
     v.sat += 3 + Math.min(9, this.state.plots[id]);
+    return true;
   }
 
   recordReview(v) {
     const S = this.state;
+    if (!Number.isFinite(v.sat)) { note('Satisfaction invalide'); return; }
     const sat = clamp(v.sat, 0, 100);
     S.today.satSum += sat;
     S.today.satN++;

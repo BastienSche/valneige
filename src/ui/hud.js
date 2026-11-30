@@ -194,6 +194,8 @@ export class HUD {
     this.land = this.w > this.h && this.h <= 560; // téléphone couché : panneaux sur le côté
     if (this.sheet?.classList.contains('open')) this._shift();
     else if (this.rig) this.rig.shiftTo = this.rig.shiftXTo = 0;
+    if (this.sheet?.classList.contains('open')) this._fitTab();
+    if (this.modal?.classList.contains('open')) this._fitModal();
   }
 
   toast(msg, icon = '', kind = '') {
@@ -479,7 +481,7 @@ export class HUD {
     this._nav('ski', () => this.openSki());
     const g = this.g;
     const M = ['▫️', '🥉', '🥈', '🥇'];
-    this._open('<header><span class="ico">🎮</span><h2>Quelle piste veux-tu skier ?</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"></div>', 'ski');
+    this._open('<header><span class="ico">🎮</span><h2>Quelle piste veux-tu skier ?</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body duo"></div>', 'ski');
     const body = this.sheet.querySelector('.body');
     const ids = Object.keys(g.state.slopes).filter((id) => g.world.slopes[id]?.built);
     for (const id of ids) {
@@ -712,7 +714,9 @@ export class HUD {
       b.addEventListener('click', () => { sfx('click'); this.goBack(); });
       this.sheet.querySelector('header')?.prepend(b);
     }
+    this._tabs();
     const body = this.sheet.querySelector('.body');
+    body?.addEventListener('scroll', () => this._more(), { passive: true });
     const keep = this._scroll;
     if (body && keep) queueMicrotask(() => { body.scrollTop = keep; });
     this.bottom.classList.add('hide');
@@ -723,7 +727,57 @@ export class HUD {
     this._refreshPins();
   }
 
+  /** onglets d'un panneau : un écran par <section data-tab>, sans défilement */
+  _tabs() {
+    const secs = [...this.sheet.querySelectorAll('.body > section[data-tab]')];
+    this.sheet.querySelector('.ptabs')?.remove();
+    if (secs.length < 2) return;
+    const key = this.navCur?.key || this.mode, body = this.sheet.querySelector('.body');
+    this._tabOf ||= {};
+    const bar = el('ptabs');
+    bar.setAttribute('role', 'tablist');
+    const show = (n) => {
+      this._tabOf[key] = n;
+      secs.forEach((s, k) => { s.hidden = k !== n; });
+      [...bar.children].forEach((b, k) => { b.classList.toggle('on', k === n); b.setAttribute('aria-selected', k === n); });
+      body.scrollTop = 0;
+      this._fitTab();
+    };
+    secs.forEach((s, k) => {
+      const b = el('', '', 'button');
+      b.setAttribute('role', 'tab');
+      const [ic, ...t] = s.dataset.tab.split(' ');
+      b.innerHTML = `<i>${ic}</i>${esc(t.join(' '))}`;
+      b.addEventListener('click', () => { sfx('click'); show(k); });
+      bar.append(b);
+    });
+    body.before(bar);
+    show(Math.min(this._tabOf[key] || 0, secs.length - 1));
+    queueMicrotask(() => this._fitTab());
+  }
+
+  /** réduit un peu l'onglet s'il dépasse de l'écran */
+  _fitTab() {
+    const body = this.sheet.querySelector('.body'), s = body?.querySelector('section[data-tab]:not([hidden])');
+    if (s) this._fit(s, body, 0.8);
+    this._more();
+  }
+  _fit(x, box, min) {
+    let z = 1;
+    x.style.zoom = '';
+    for (let k = 0; k < 4 && z > min && box.clientHeight && box.scrollHeight > box.clientHeight + 1; k++) {
+      z = Math.max(min, (z * box.clientHeight * 0.985) / box.scrollHeight);
+      x.style.zoom = z;
+    }
+  }
+  /** repère « il y a une suite plus bas » */
+  _more() {
+    const b = this.sheet.querySelector('.body');
+    this.sheet.classList.toggle('more', !!b && b.scrollHeight - b.clientHeight - b.scrollTop > 14);
+  }
+
   closeSheet() {
+    this.sheet.classList.remove('more');
     this.navStack = [];
     this.navCur = null;
     this._clearGhost();
@@ -839,36 +893,34 @@ export class HUD {
     this._nav('goals', () => this.openGoals());
     const S = this.g.state;
     const done = (o) => S.objectives.includes(o.id);
-    const list = [...OBJECTIVES.filter((o) => !done(o)), ...OBJECTIVES.filter(done)];
+    const todo = OBJECTIVES.filter((o) => !done(o)), fini = OBJECTIVES.filter(done);
+    const row = (o) => `<div class="card slim ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtShort(o.reward)}</span></div>`;
     this._open(`<header><span class="ico">🎯</span><h2>Objectifs · ${S.objectives.length}/${OBJECTIVES.length}</h2><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="body"><div class="sec">Défis du jour</div>${this._questHtml()}<div class="sec">Objectifs de la station</div>${list.map((o) => `<div class="card ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtMoney(o.reward)}</span></div>`).join('')}</div>`, 'goals');
+      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > 6 ? `<p class="desc center">et ${todo.length - 6} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis du jour">${this._questHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
   }
 
   // ─── bilan ───
   openStats() {
     this._nav('stats', () => this.openStats());
     const g = this.g, S = g.state;
-    this._open('<header><span class="ico">📊</span><h2>Bilan de la station</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><div id="st"></div></div>', 'stats');
-    let last = '';
+    this._open('<header><span class="ico">📊</span><h2>Bilan de la station</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><section data-tab="📊 Station" id="st0"></section><section data-tab="💶 Recettes" id="st1"></section><section data-tab="📣 Publicité" id="st2"></section><section data-tab="🏆 Records" id="st3"></section></div>', 'stats');
+    const last = [];
     this.live = () => {
       const rev = Object.entries(S.today.revenue).sort((a, b) => b[1] - a[1]);
       const tot = rev.reduce((a, b) => a + b[1], 0);
       const sat = S.today.satN ? Math.round(S.today.satSum / S.today.satN) : null;
-      const html = `
+      const html = [`
         <div class="grid num"><div><b>⭐ ${S.rating.toFixed(2).replace('.', ',')}</b><small>Note</small></div><div><b>${Math.round(g.appeal())}</b><small>Attractivité</small></div><div><b>${fmtMoney(g.fairPrice())}</b><small>Forfait juste</small></div></div>
         <div class="grid num"><div><b>${S.today.visitors}</b><small>Visiteurs auj.</small></div><div><b>${sat == null ? '–' : sat + ' %'}</b><small>Satisfaction</small></div><div><b>${S.today.refused}</b><small>Refusés (complet)</small></div></div>
-        <div class="rankbox"><b>Niveau ${S.level} · ${g.rank()}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><small>${Math.floor(S.xp)} / ${xpFor(S.level)} XP</small></div>
-        <div class="sec">Recettes du jour</div>
-        <div class="box">${rev.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtMoney(n)}</b></div>`).join('') || '<div class="kv"><span>Pas encore de recettes</span></div>'}
-          <div class="kv"><span>🔧 Entretien (prélevé à 19:00)</span><b class="num">-${fmtMoney(g.upkeep())}</b></div>
-          <div class="kv total"><span>Total</span><b class="num">${fmtMoney(tot - g.upkeep())}</b></div></div>
-        <div class="sec">📣 Publicité</div>${this._campHtml()}
+        <div class="rankbox"><b>Niveau ${S.level} · ${g.rank()}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><small>${Math.floor(S.xp)} / ${xpFor(S.level)} XP</small></div>`, `
+        <div class="profit"><span>Aujourd’hui</span><b class="num ${tot - g.upkeep() >= 0 ? 'good' : 'badc'}">${fmtMoney(tot - g.upkeep())}</b></div>
+        <div class="box cells">${rev.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtShort(n)}</b></div>`).join('') || '<div class="kv"><span>Pas encore de recettes</span></div>'}<div class="kv"><span>🔧 Entretien à 19:00</span><b class="num badc">-${fmtShort(g.upkeep())}</b></div></div>`, this._campHtml(), `
         <div class="sec">Bénéfice des derniers jours</div>${this._chart()}
-        <div class="sec">Records</div>
-        <div class="box"><div class="kv"><span>Meilleur bénéfice</span><b class="num">${fmtMoney(S.totals.bestProfit)}</b></div><div class="kv"><span>Visiteurs en un jour</span><b class="num">${S.totals.bestVisitors}</b></div><div class="kv"><span>Visiteurs au total</span><b class="num">${S.totals.visitors}</b></div></div>`;
-      if (html !== last) {
-        last = html;
-        this.sheet.querySelector('#st').innerHTML = html;
+        <div class="box"><div class="kv"><span>Meilleur bénéfice</span><b class="num">${fmtMoney(S.totals.bestProfit)}</b></div><div class="kv"><span>Visiteurs en un jour</span><b class="num">${S.totals.bestVisitors}</b></div><div class="kv"><span>Visiteurs au total</span><b class="num">${S.totals.visitors}</b></div></div>`];
+      let ch = false;
+      html.forEach((h, k) => { if (h !== last[k]) { last[k] = h; ch = true; this.sheet.querySelector('#st' + k).innerHTML = h; } });
+      if (ch) {
+        this._fitTab();
         this.sheet.querySelectorAll('[data-camp]').forEach((b) => b.addEventListener('click', () => { if (g.startCamp(b.dataset.camp)) this.banner('PUBLICITÉ LANCÉE', 'Les visiteurs arrivent !', '📣', 'gold'); this.live?.(); }));
       }
     };
@@ -893,18 +945,16 @@ export class HUD {
     this._nav('settings', () => this.openSettings());
     const S = this.g.state;
     this._open(`<header><span class="ico">⚙️</span><h2>Réglages</h2><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="body">
+      <div class="body"><section data-tab="🎮 Jeu">
         <div class="sec">Nom de la station</div>
         <input class="field" id="o-name" maxlength="14" value="${esc(S.name)}" autocomplete="off" enterkeyhint="done" />
-        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div><button class="big alt" id="o-ui"></button>
+        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div><button class="big alt" id="o-ui"></button></section><section data-tab="👆 Aide">
         ${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
-        <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div>
-        <div class="sec">Ma partie</div>
+        <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
-        ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><button class="big alt" id="o-bak">🕘 Copies de secours</button>
-        <div class="sec">Danger</div>
-        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}
+        ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
+        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
@@ -930,6 +980,7 @@ export class HUD {
     q('o-exp').addEventListener('click', () => { sfx('click'); this.openExport(); });
     q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
+    q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
     let armed = false;
     q('o-reset').addEventListener('click', (e) => {
       if (!armed) { armed = true; e.target.textContent = 'Tout effacer ? Touche encore pour confirmer'; return; }
@@ -944,28 +995,42 @@ export class HUD {
   }
 
   // ─── modales ───
+  /** une fenêtre tient toujours entière à l'écran */
+  _fitModal() {
+    const p = this.modal.querySelector('.panel'), f = p?.querySelector('.fit');
+    if (f) this._fit(f, p, 0.6);
+  }
   _modal(html) {
-    this.modal.innerHTML = `<div class="panel">${html}</div>`;
+    this.modal.innerHTML = `<div class="panel"><div class="fit">${html}</div></div>`;
     this.modal.classList.add('open');
+    this._fitModal();
     this.modal.querySelector('.ok').addEventListener('click', () => { sfx('click'); this.modal.classList.remove('open'); });
   }
 
   report(r) {
-    const rows = Object.entries(r.breakdown).filter(([k]) => k !== 'bonus').sort((a, b) => b[1] - a[1]);
+    const rows = Object.entries(r.breakdown).filter(([k, n]) => k !== 'bonus' && n >= 1).sort((a, b) => b[1] - a[1]);
+    // trois conseils au plus, le plus utile d'abord
+    const tips = [...(r.refused > 3 ? [['🅿️', 'Station pleine : agrandis le parking', `${r.refused} refusés`]] : []), ...r.complaints.map((c) => ['💬', c.tip, `${c.n} avis`])].slice(0, 3);
     this._modal(`
       <h2>${r.best ? '🏆' : '🌙'} Bilan du jour ${r.day}</h2>
       <p class="sub">« ${esc(r.praise)} »</p>
       <div class="grid num"><div><b>${r.visitors}</b><small>Visiteurs</small></div><div><b>${r.sat} %</b><small>Satisfaction</small></div><div><b>⭐ ${r.rating.toFixed(1).replace('.', ',')}</b><small>Note</small></div></div>
-      <div class="box">${rows.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtMoney(n)}</b></div>`).join('')}
-        <div class="kv"><span>🔧 Entretien</span><b class="num">-${fmtMoney(r.upkeep)}</b></div>
-        <div class="kv total"><span>Bénéfice</span><b class="num ${r.profit >= 0 ? 'good' : 'badc'}">${fmtMoney(r.profit)}</b></div></div>
-      ${r.refused > 3 ? `<div class="quote"><span>🅿️</span><div>${r.refused} visiteurs refusés, la station était pleine.<em>Construis ou agrandis le parking</em></div></div>` : ''}
-      ${r.complaints.map((c) => `<div class="quote"><span>💬</span><div>${esc(c.text)}<em>${esc(c.tip)} (${c.n} avis)</em></div></div>`).join('')}
+      <div class="profit"><span>Bénéfice</span><b class="num ${r.profit >= 0 ? 'good' : 'badc'}">${r.profit >= 0 ? '+' : ''}${fmtMoney(r.profit)}</b></div>
+      <div class="box cells">${rows.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtShort(n)}</b></div>`).join('')}<div class="kv"><span>🔧 Entretien</span><b class="num badc">-${fmtShort(r.upkeep)}</b></div></div>
+      ${tips.map(([ic, t, n]) => `<div class="rtip"><span>${ic}</span><b>${esc(t)}</b><small class="num">${n}</small></div>`).join('')}
       <button class="big ok">Jour suivant</button>`);
+    this.modal.firstElementChild.classList.add('report');
+    this._fitModal();
   }
 
   welcome() {
     const g = this.g;
+    if (g.repaired?.length) {
+      const L = { money: 'argent', rating: 'note', day: 'jour', minutes: 'heure', ticketPrice: 'prix du forfait', xp: 'expérience', level: 'niveau' };
+      const txt = g.repaired.map((k) => L[k] || k).join(', ');
+      setTimeout(() => this.toast(`Partie réparée : ${txt}`, '🛠️', 'gold'), 4200);
+      g.repaired = null;
+    }
     if (g.offline) {
       const h = Math.floor(g.offline.secs / 3600), m = Math.floor((g.offline.secs % 3600) / 60);
       this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);

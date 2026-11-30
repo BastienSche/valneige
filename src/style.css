@@ -693,3 +693,47 @@ button { -webkit-user-select: none; user-select: none; }
   .toast { padding: 5px 11px; font-size: 12.5px; white-space: nowrap; }
   .toasts { align-items: flex-start; left: max(var(--sal), 10px); top: calc(var(--sat) + 104px); }
 }
+
+/* ───── onglets et cartes sans défilement ───── */
+.ptabs { display: flex; gap: 6px; padding: 0 12px 8px; }
+.ptabs button { flex: 1 1 0; min-width: 0; min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 5px; border: 2.5px solid var(--edge); border-radius: 12px; background: #dfe8f7; color: #35507f; font: inherit; font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; box-shadow: 0 3px 0 var(--edge); }
+.ptabs button i { font-style: normal; font-size: 15px; }
+.ptabs button.on { background: linear-gradient(#ffd25e, #ffb22e); color: #3d2800; transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.body > section[hidden] { display: none; }
+.body > section > :first-child { margin-top: 0; }
+.sheet::after { content: '▾'; position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: calc(46px + var(--sab)); padding-top: 12px; text-align: center; font-size: 24px; line-height: 1; font-weight: 800; color: #2f64c8; background: linear-gradient(rgba(244, 248, 255, 0), rgba(244, 248, 255, 0.96) 55%); border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
+.sheet.more::after { opacity: 1; animation: more 1.3s ease-in-out infinite; }
+.sheet.night::after { display: none; }
+@keyframes more { 50% { padding-top: 18px; } }
+.cells { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.cells .kv { min-width: 0; padding: 5px 0; gap: 6px; font-size: 12.5px; }
+.cells .kv span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cells .kv b { flex: none; white-space: nowrap; }
+.profit { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; padding: 8px 14px; border: 2.5px solid var(--edge); border-radius: 14px; background: #fff; font-weight: 800; font-size: 15px; }
+.profit b { font-size: 22px; }
+.report .sub { margin-bottom: 8px; }
+.report .grid { margin-bottom: 8px; }
+.report .box { margin-bottom: 8px; }
+.rtip { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 6px 10px; border-radius: 12px; background: #fff3d6; font-size: 13px; font-weight: 700; }
+.rtip b { flex: 1; min-width: 0; line-height: 1.2; }
+.rtip small { flex: none; color: #8a6a1f; font-size: 11.5px; }
+.card.slim { padding-top: 6px; padding-bottom: 6px; min-height: 0; margin-bottom: 6px; }
+.card.slim .ico { font-size: 22px; width: 34px; height: 34px; }
+.card.slim .price { padding: 5px 9px; min-height: 0; font-size: 13px; }
+.body.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
+.body.duo .card { margin: 0; padding: 8px; gap: 7px; min-width: 0; }
+.body.duo .card .ico { font-size: 22px; width: 34px; height: 34px; }
+.body.duo .card .txt b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.body.duo .card .price { display: none; }
+@media (max-width: 500px) and (orientation: portrait) {
+  .bcard:not(.adv):not(.combo):not(.mine) .txt > p { display: none; }
+  .ptabs { padding: 0 10px 7px; gap: 5px; }
+  .ptabs button { font-size: 12.5px; min-height: 38px; }
+  .sheet { max-height: 68%; }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .ptabs { padding-right: calc(12px + var(--sar)); }
+  .ptabs button { min-height: 34px; }
+  .modal .panel.report { max-width: 620px; }
+  .report .cells { grid-template-columns: 1fr 1fr 1fr; }
+}
