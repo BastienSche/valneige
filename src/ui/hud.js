@@ -3,7 +3,7 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
-import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau } from '../triche.js'; // triche
+import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
@@ -1002,9 +1002,9 @@ export class HUD {
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
-        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section><section data-tab="🧪 Test">
+        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>${testVisible() ? '<section data-tab="🧪 Test">' : '<div hidden>'}
         <p class="desc">Pour essayer le jeu librement. Ta vraie progression est gardée de côté : coupe un bouton pour la retrouver.</p>
-        <button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button><button class="big alt" id="o-mondes"></button></section>
+        <button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button><button class="big alt" id="o-mondes"></button>${testVisible() ? '</section>' : '</div>'}
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {

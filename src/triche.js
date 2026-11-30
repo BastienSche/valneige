@@ -41,3 +41,6 @@ export function tricheMondes() {
   meta.tricheMondes = meta.tricheMondes ? undefined : true;
   saveMeta();
 }
+
+/** l'onglet de test est caché sur l'adresse publique (sauf ?test, ou si un bouton est resté activé) */
+export const testVisible = () => !location.hostname.endsWith('.github.io') || /[?&]test\b/.test(location.search) || tricheOn() || tricheNivOn() || tricheMondesOn();
