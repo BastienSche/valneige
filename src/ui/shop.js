@@ -255,7 +255,7 @@ const METHODS = {
       o.querySelectorAll('[data-r]').forEach((b) => b.addEventListener('click', () => {
         sfx('click');
         const r = b.dataset.r;
-        if (r === 'ok') { o.querySelector('.fauxbox').innerHTML = '<span class="sico spin">⏳</span><b>Traitement…</b>'; setTimeout(() => { o.remove(); res({ ok: true, ref: 'faux-' + sku + '-' + Date.now() }); }, 700); return; }
+        if (r === 'ok') { o.querySelector('.fauxbox').innerHTML = '<span class="sico sablier">⏳</span><b>Traitement…</b>'; setTimeout(() => { o.remove(); res({ ok: true, ref: 'faux-' + sku + '-' + Date.now() }); }, 700); return; }
         o.remove();
         res({ ok: false, reason: r === 'non' ? 'refusé' : 'annulé' });
       }));
