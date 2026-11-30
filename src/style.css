@@ -961,3 +961,5 @@ button { -webkit-user-select: none; user-select: none; }
 }
 @media (orientation: landscape) and (max-height: 560px) and (max-width: 760px) { .sheet[data-m=build] .bcard[data-type] .tag:nth-child(2):not(:last-child):not(.lk) { display: none; } }
 @media (orientation: landscape) and (max-height: 560px) { .sheet[data-tb=village] .bcard:not([data-type]):not(.mine) .txt > p { display: none !important; } }
+.touch .body, .touch .tree-body, .touch .modal .panel, .touch .dbot { scrollbar-width: none; }
+.touch .body::-webkit-scrollbar, .touch .tree-body::-webkit-scrollbar, .touch .modal .panel::-webkit-scrollbar, .touch .dbot::-webkit-scrollbar { display: none; }

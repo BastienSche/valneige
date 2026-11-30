@@ -468,7 +468,7 @@ const METHODS = {
       const prev = ORDER[k - 1], ps = prev ? meta.stats[prev]?.stars || 0 : 5;
       const open = own || (meta.owned.includes(prev) && ps >= 3), n = meta.stats[id]?.stars || 0, rich = G.state.money >= st.cost;
       if (here) start = k;
-      const e = el('wcard' + (here ? ' here' : '') + (open ? '' : ' locked'), '', 'article');
+      const e = el('wcard' + (here ? ' here' : '') + (open || here ? '' : ' locked'), '', 'article');
       const go = here ? '<button class="big grey" disabled>Tu es ici</button>'
         : own ? `<button class="big ok">✈️ Y aller</button>`
           : open ? `<button class="big ok num ${rich ? '' : 'no'}">${fmtMoney(st.cost)}</button>`

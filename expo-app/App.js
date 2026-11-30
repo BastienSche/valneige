@@ -1,7 +1,7 @@
 // Valneige dans Expo : le jeu (compilé en un seul fichier par « npm run expo ») tourne dans une vue plein écran,
 // l'application lui apporte les vibrations, une sauvegarde durable et la partie du Mac.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, Image, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
@@ -93,6 +93,12 @@ export default function App() {
       const so = require('expo-screen-orientation');
       so.lockAsync(so.OrientationLock.LANDSCAPE).catch(() => {});
     } catch { /* module absent : app.json suffit */ }
+    if (Platform.OS !== 'android') return undefined;
+    // Android : sans la barre de navigation, qui couvrirait un bord de l'écran couché
+    const hide = () => { try { require('expo-navigation-bar').setVisibilityAsync('hidden').catch(() => {}); } catch { /* module absent */ } };
+    hide();
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') hide(); });
+    return () => sub.remove();
   }, []);
 
   return (

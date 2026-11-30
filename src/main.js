@@ -14,7 +14,7 @@ import { Hazards } from './hazards.js';
 import { CameraRig } from './controls.js';
 import { HUD } from './ui/hud.js';
 import { sfx, unlockAudio, setSound, setMusic, setWind, pauseAudio, resumeAudio } from './audio.js';
-import { mobile, native, expo, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started, view, measure } from './native.js';
+import { mobile, native, expo, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started, view, measure, weak, canFull, goFull } from './native.js';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
@@ -52,6 +52,8 @@ function start() {
   world.onTreeFall = () => { const t = performance.now(); if (t - lastFall > 90) { lastFall = t; sfx('timber'); rig.shake = Math.max(rig.shake, 0.12); } };
 
   let lowDpr = 1;
+  // téléphone modeste : qualité légère au premier lancement (modifiable dans les réglages)
+  if (weak && !game.state.flags.q) { game.state.flags.q = 1; game.state.settings.quality = 'low'; }
   function applyQuality() {
     const high = game.state.settings.quality === 'high';
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? (high ? 1.7 : 1.15) : high ? 2 : 1.25) * lowDpr);
@@ -173,7 +175,7 @@ function start() {
   let slowT = 0;
   let frames = 0;
   let slowRuns = 0;
-  let shadowTick = 0;
+  let shadowTick = 0, tick = 0, pace = 16;
   let lastFps = 0;
   // une erreur dans un morceau du jeu ne doit jamais figer les autres (three arrête sa boucle à la première exception)
   const seen = {};
@@ -190,6 +192,13 @@ function start() {
   function frame(now) {
     // téléphone debout : le jeu attend (écran « Tourne ton téléphone »)
     if (upright()) { last = now; return; }
+    // écrans 120 Hz (Android) : 60 images par seconde suffisent, la batterie dit merci
+    if (mobile && import.meta.env.PROD) {
+      const raw = now - tick;
+      tick = now;
+      pace += (Math.min(40, raw) - pace) * 0.05;
+      if (pace < 9.5 && now - last < 12) return;
+    }
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     safe(() => game.update(dt));
@@ -288,12 +297,9 @@ function start() {
 
 // mobile : horizontal seulement. Android peut tourner l'écran tout seul, une fois en plein écran.
 document.documentElement.classList.toggle('touch', mobile);
-document.getElementById('turn')?.addEventListener('click', async () => {
-  try {
-    await document.documentElement.requestFullscreen?.();
-    await screen.orientation?.lock?.('landscape');
-  } catch { /* iPhone : c'est au joueur de tourner */ }
-});
+// navigateur Android : plein écran au premier toucher (sinon la barre d'adresse mange un tiers de l'écran couché)
+if (canFull) window.addEventListener('pointerup', () => goFull(), { once: true });
+document.getElementById('turn')?.addEventListener('click', () => goFull()); // sans effet sur iPhone : c'est au joueur de tourner
 
 // laisse l'écran de chargement s'afficher avant la construction du monde
 setTimeout(async () => {

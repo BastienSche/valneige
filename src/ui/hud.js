@@ -5,7 +5,7 @@ import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
 import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
-import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer, view } from '../native.js';
+import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer, view, canFull, inFull, goFull, leaveFull } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
@@ -475,7 +475,7 @@ export class HUD {
   flyCoins(world, n = 6) {
     const s = this._cs || (this._cs = new THREE.Vector3());
     if (!this._project(world, s)) return;
-    const t = this.$('h-money').getBoundingClientRect();
+    const t = this._px(this.$('h-money'));
     for (let i = 0; i < n; i++) {
       const e = el('flycoin', '🪙');
       this.flEl.append(e);
@@ -696,9 +696,15 @@ export class HUD {
     this.navCur = { key, again, scroll: 0 };
   }
 
+  /** position à l'écran ; selon le moteur, les mesures sous un « zoom » CSS sont déjà converties (Android) ou non (iPhone) */
+  _px(e) {
+    const r = e.getBoundingClientRect(), h = this.root.getBoundingClientRect().width, k = h ? this.w / h : 1;
+    return { left: r.left * k, top: r.top * k, width: r.width * k, height: r.height * k };
+  }
+
   /** laisse visible ce qu'on regarde, au-dessus ou à côté du panneau */
   _shift() {
-    const b = this.sheet.getBoundingClientRect();
+    const b = this._px(this.sheet);
     this.rig.shiftTo = this.h > this.w ? Math.min(0.34, (b.height / this.h) * 0.46) : 0;
     this.rig.shiftXTo = this.land ? Math.min(0.3, (b.width / this.w) * 0.5) * (b.width > this.w * 0.9 ? 0 : b.width > this.w * 0.62 ? 0.4 : 1) : 0;
   }
@@ -998,7 +1004,7 @@ export class HUD {
         <div class="sec">Nom de la station</div>
         <input class="field" id="o-name" maxlength="14" value="${esc(S.name)}" autocomplete="off" enterkeyhint="done" />
         <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div><button class="big alt" id="o-ui"></button></section><section data-tab="👆 Aide">
-        ${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
+        ${canFull ? '<button class="big alt" id="o-full"></button>' : ''}${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
@@ -1015,6 +1021,7 @@ export class HUD {
       q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
       q('o-niv').textContent = `🧪 Niveau ∞ : ${tricheNivOn() ? 'activé' : 'coupé'}`; // triche
       q('o-niv').classList.toggle('orange', !!tricheNivOn()); // triche
+      if (q('o-full')) q('o-full').textContent = inFull() ? '🗗 Quitter le plein écran' : '⛶ Plein écran';
       q('o-mondes').textContent = `🧪 Accès à tous les mondes : ${tricheMondesOn() ? 'activé' : 'coupé'}`; // triche
       q('o-mondes').classList.toggle('orange', tricheMondesOn()); // triche
       q('o-triche').textContent = `🧪 Argent ∞ : ${tricheOn(S) ? 'activé' : 'coupé'}`; // triche
@@ -1039,6 +1046,7 @@ export class HUD {
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
     q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
     q('o-niv').addEventListener('click', () => { tricheNiveau(this.g); sfx(tricheNivOn() ? 'win' : 'click'); ui(); this._speedUI(); this.toast(tricheNivOn() ? 'Niveau illimité activé' : `Retour au niveau ${S.level}`, '🧪', 'gold'); this._refreshPins(); }); // triche
+    q('o-full')?.addEventListener('click', () => { sfx('click'); (inFull() ? leaveFull() : goFull()).then(ui); }); // Android, navigateur
     q('o-mondes').addEventListener('click', () => { tricheMondes(); sfx(tricheMondesOn() ? 'win' : 'click'); ui(); this.toast(tricheMondesOn() ? 'Tous les mondes sont ouverts : Carte 🗺️' : 'Mondes normaux', '🧪', 'gold'); }); // triche
     q('o-triche').addEventListener('click', () => { tricheToggle(this.g); this.shown = S.money; sfx(tricheOn(S) ? 'win' : 'click'); ui(); this.toast(tricheOn(S) ? 'Argent illimité activé' : 'Argent normal rendu', '🧪', 'gold'); this._refreshPins(); }); // triche
     let armed = false;

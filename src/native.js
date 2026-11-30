@@ -12,7 +12,7 @@ export const expo = !!host && !!window.ReactNativeWebView;
 export const post = (t, o) => { if (!expo) return; try { window.ReactNativeWebView.postMessage(JSON.stringify({ t, ...o })); } catch { /* application fermée */ } };
 const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-export const standalone = native || expo || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+export const standalone = native || expo || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches;
 /** téléphone ou tablette : rendu allégé */
 export const mobile = window.matchMedia('(pointer: coarse)').matches || isIOS || (import.meta.env.DEV && location.search.includes('mobile'));
 export const canVibrate = native || expo || (navigator.maxTouchPoints > 0 && 'vibrate' in navigator);
@@ -115,7 +115,27 @@ export const hostTransfer = () => (expo && host.transfer) || null;
 export const transferSeen = () => { if (expo) { post('seen', { code: host.transfer }); host.transfer = null; } };
 
 /** bouton retour d'Android : fn rend vrai si elle a fermé quelque chose */
-export function onBack(fn) { if (expo) host.onBack = () => { if (!fn()) post('exit'); }; }
+export function onBack(fn) {
+  if (expo) { host.onBack = () => { if (!fn()) post('exit'); }; return; }
+  if (!mobile || isIOS || native) return;
+  // navigateur ou icône d'accueil : le geste retour ferme d'abord les panneaux au lieu de quitter le jeu
+  const arm = () => history.pushState({ valneige: 1 }, '');
+  arm();
+  window.addEventListener('popstate', () => { if (fn()) arm(); else history.back(); });
+}
+
+// ───────── plein écran (navigateurs Android) ─────────
+export const canFull = mobile && !isIOS && !standalone && !!document.documentElement.requestFullscreen;
+export const inFull = () => !!document.fullscreenElement;
+export async function goFull() {
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation?.lock?.('landscape');
+  } catch { /* refusé par le navigateur */ }
+}
+export async function leaveFull() { try { await document.exitFullscreen(); } catch { /* déjà sorti */ } }
+/** téléphone modeste : on démarre en qualité légère (Chrome indique la mémoire, pas Safari) */
+export const weak = mobile && ((navigator.deviceMemory || 8) <= 3 || (!isIOS && (navigator.hardwareConcurrency || 8) <= 4));
 
 /** Hors ligne pour la version installée depuis Safari (https uniquement). */
 export function registerOffline() {
