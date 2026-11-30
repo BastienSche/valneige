@@ -3,6 +3,7 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
+import { tricheOn, tricheToggle } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
@@ -976,7 +977,7 @@ export class HUD {
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
-        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
+        <button class="big alt" id="o-triche"></button><button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
@@ -984,6 +985,8 @@ export class HUD {
       q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
       q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
       q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
+      q('o-triche').textContent = tricheOn(S) ? '🧪 Argent illimité : activé' : '🧪 Argent illimité : coupé'; // triche
+      q('o-triche').classList.toggle('orange', tricheOn(S)); // triche
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
     };
     ui();
@@ -1003,6 +1006,7 @@ export class HUD {
     q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
     q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
+    q('o-triche').addEventListener('click', () => { tricheToggle(this.g); this.shown = S.money; sfx(tricheOn(S) ? 'win' : 'click'); ui(); this.toast(tricheOn(S) ? 'Argent illimité activé' : 'Argent normal rendu', '🧪', 'gold'); this._refreshPins(); }); // triche
     let armed = false;
     q('o-reset').addEventListener('click', (e) => {
       if (!armed) { armed = true; e.target.textContent = 'Tout effacer ? Touche encore pour confirmer'; return; }

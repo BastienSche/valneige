@@ -17,6 +17,7 @@ import { placeError } from './place.js';
 import { tileRect, clearQuote } from './clear.js';
 import { backup, backups, healthy, repair } from './saves.js';
 import { note } from './journal.js';
+import { tricheTick } from './triche.js'; // triche
 import { limitOf, goldGate, copyWeight, refreshCombos, COMBOS } from './advisor.js';
 
 const OPT0 = {};
@@ -1278,6 +1279,7 @@ export class Game {
 
   update(realDt) {
     const S = this.state;
+    tricheTick(S); // triche
     const total = realDt * S.speed;
     let left = total;
     while (left > 1e-5) {

@@ -37,6 +37,7 @@ export function mulberry32(seed) {
 }
 
 export function fmtMoney(n) {
+  if (n >= 5e15) return '∞ €'; // triche
   const neg = n < 0;
   const a = Math.abs(n);
   let s;
