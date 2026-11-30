@@ -7,11 +7,12 @@ import { Game } from './game.js';
 import { META_KEY, loadMeta, meta, saveKey } from './meta.js';
 import { applyStation } from './stations.js';
 import { ECON } from './config.js';
+import { BATCHED } from './world/batch.js';
 import { Hazards } from './hazards.js';
 import { CameraRig } from './controls.js';
 import { HUD } from './ui/hud.js';
 import { sfx, unlockAudio, setSound, setMusic, setWind, pauseAudio, resumeAudio } from './audio.js';
-import { restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard } from './native.js';
+import { mobile, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload } from './native.js';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
@@ -26,7 +27,7 @@ function start() {
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 0.9;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(46, 1, 1, 3600);
@@ -45,9 +46,12 @@ function start() {
   let lowDpr = 1;
   function applyQuality() {
     const high = game.state.settings.quality === 'high';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25) * lowDpr);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? (high ? 1.7 : 1.15) : high ? 2 : 1.25) * lowDpr);
     renderer.shadowMap.enabled = high;
     world.sky.sun.castShadow = high;
+    // sur téléphone, les ombres sont recalculées une image sur trois
+    renderer.shadowMap.autoUpdate = !mobile;
+    renderer.shadowMap.needsUpdate = true;
     resize();
   }
   function resize() {
@@ -59,6 +63,7 @@ function start() {
     world.fx.resize(h, renderer.getPixelRatio());
     hl.resize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     hud.resize();
+    renderer.shadowMap.needsUpdate = true;
   }
   // iOS annonce la nouvelle taille un peu après la rotation
   window.addEventListener('resize', () => { resize(); setTimeout(resize, 250); });
@@ -76,6 +81,7 @@ function start() {
 
   // ─── pointage : survol souris, pression tactile, sélection ───
   const ray = new THREE.Raycaster();
+  ray.layers.enable(BATCHED);
   const nd = new THREE.Vector2();
   const ground = new THREE.Vector3();
   let tapGround = null;
@@ -152,6 +158,8 @@ function start() {
   let slowT = 0;
   let frames = 0;
   let slowRuns = 0;
+  let shadowTick = 0;
+  let lastFps = 0;
   function frame(now) {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
@@ -178,6 +186,7 @@ function start() {
       camera.position.y += sy;
       rig.shake = Math.max(0, rig.shake - dt * 2.2);
     }
+    if (mobile && ++shadowTick % 3 === 0) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
     hl.render(dt, now / 1000);
     camera.position.x -= sx;
@@ -185,13 +194,16 @@ function start() {
     // baisse la résolution si l'appareil peine
     frames++;
     slowT += dt;
-    if (slowT > 4) {
+    if (slowT > (mobile ? 2.5 : 4)) {
       const fps = frames / slowT;
-      slowRuns = fps < 24 && !document.hidden ? slowRuns + 1 : 0;
+      // 30 images/s stables = mode économie d'énergie : inutile de dégrader l'image
+      const capped = fps > 27 && fps < 31.5 && Math.abs(fps - lastFps) < 1.5;
+      lastFps = fps;
+      slowRuns = fps < (mobile ? 42 : 24) && !capped && !document.hidden && rig.fly === null ? slowRuns + 1 : 0;
       if (slowRuns > 1) {
         slowRuns = 0;
-        if (lowDpr > 0.7) { lowDpr -= 0.12; applyQuality(); }
-        else if (game.state.settings.quality === 'high') { game.state.settings.quality = 'low'; lowDpr = 0.9; applyQuality(); }
+        if (lowDpr > (mobile ? 0.8 : 0.7)) { lowDpr -= 0.12; applyQuality(); }
+        else if (game.state.settings.quality === 'high' && fps < 27) { game.state.settings.quality = 'low'; lowDpr = 0.9; applyQuality(); }
       }
       setWind(0.06 + Math.min(0.16, Math.max(0, camera.position.y - 60) / 900));
       frames = 0;
@@ -214,10 +226,11 @@ function start() {
     },
   });
   watchKeyboard();
+  onBack(() => hud.back?.());
   registerOffline();
   // iOS peut reprendre la mémoire graphique en arrière-plan : on relance si elle ne revient pas
   let lost = 0;
-  canvas.addEventListener('webglcontextlost', () => { game.save(); lost = setTimeout(() => location.reload(), 4000); });
+  canvas.addEventListener('webglcontextlost', () => { game.save(); lost = setTimeout(() => reload(), 4000); });
   canvas.addEventListener('webglcontextrestored', () => { clearTimeout(lost); applyQuality(); });
 
   const loading = document.getElementById('loading');

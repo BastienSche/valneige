@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILDINGS, PLOTS, DISTRICTS, FOOT, STREET_Z, GAPS_X, ALLEYS } from './config.js';
+import { BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
 import { buildModel } from './world/buildings.js';
 import { fmtMoney, clamp } from './util.js';
@@ -8,16 +8,10 @@ import { sfx } from './audio.js';
 const OK = new THREE.Color('#39e07a'), NO = new THREE.Color('#ff4b4b');
 const HOLO = new THREE.MeshBasicMaterial({ color: '#39c6ff', transparent: true, opacity: 0.5, depthWrite: false });
 
-/** emprise au sol [largeur, profondeur, décalage avant] */
-export function footprint(type, rot = 0) {
-  const [w, d] = FOOT[type] || [10, 9];
-  return Math.abs(Math.sin(rot)) > 0.7 ? [d, w] : [w, d];
-}
-
 /** raison du refus, ou null si l'emplacement convient */
 export function placeError(game, type, x, z, rot, ignore = null) {
-  const [w, d] = footprint(type, rot);
-  const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
+  const F = footBox(type, rot);
+  const x0 = x + F[0], x1 = x + F[1], z0 = z + F[2], z1 = z + F[3];
   const deco = BUILDINGS[type].kind === 'deco';
   const inside = (px, pz) => game.townRects().some(([a, b, c, e]) => px >= a && px <= c && pz >= b && pz <= e);
   for (const [px, pz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) if (!inside(px, pz)) return 'Hors de la ville';
@@ -31,9 +25,9 @@ export function placeError(game, type, x, z, rot, ignore = null) {
   }
   for (const p of PLOTS) {
     if (p.id === ignore || !game.state.plots[p.id] || p.mountain) continue;
-    const [pw, pd] = footprint(p.type, game.world.plots[p.id].rot);
-    const g = deco || BUILDINGS[p.type].kind === 'deco' ? 0 : 2;
-    if (hit(p.x - pw / 2 - g, p.z - pd / 2 - g, p.x + pw / 2 + g, p.z + pd / 2 + g)) return 'Trop près d’un bâtiment';
+    const B = footBox(p.type, game.world.plots[p.id].rot);
+    const g = deco || BUILDINGS[p.type].kind === 'deco' ? 0.2 : 1.2;
+    if (hit(p.x + B[0] - g, p.z + B[2] - g, p.x + B[1] + g, p.z + B[3] + g)) return 'Trop près d’un bâtiment';
   }
   return null;
 }
@@ -61,6 +55,8 @@ export class PlaceTool {
   /** @param id  bâtiment existant à déplacer (sinon, construction) */
   start(type, id = null, at = null) {
     this.back = this.hud.keepNav();
+    this.stop();
+    this.hud.draw?.stop();
     this.hud.closeSheet();
     this.type = type;
     this.id = id;
@@ -147,12 +143,12 @@ export class PlaceTool {
     // emprises déjà prises
     for (const p of PLOTS) {
       if (!this.g.state.plots[p.id] || p.mountain || p.id === this.id) continue;
-      const [w, d] = footprint(p.type, this.g.world.plots[p.id].rot);
-      const m = add(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), '#ff9a3c', 0.2, 0);
-      m.position.set(p.x, heightAt(p.x, p.z) + 0.6, p.z);
+      const B = footBox(p.type, this.g.world.plots[p.id].rot);
+      const m = add(new THREE.PlaneGeometry(B[1] - B[0], B[3] - B[2]).rotateX(-Math.PI / 2), '#ff9a3c', 0.2, 0);
+      m.position.set(p.x + (B[0] + B[1]) / 2, heightAt(p.x, p.z) + 0.6, p.z + (B[2] + B[3]) / 2);
     }
-    const [w, d] = FOOT[this.type] || [10, 9];
-    this.pad = add(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), '#39e07a', 0.45, 0, 15);
+    const F = footBox(this.type);
+    this.pad = add(new THREE.PlaneGeometry(F[1] - F[0], F[3] - F[2]).rotateX(-Math.PI / 2).translate((F[0] + F[1]) / 2, 0, (F[2] + F[3]) / 2), '#39e07a', 0.45, 0, 15);
     const lvl = this.id ? Math.min(5, this.g.state.plots[this.id]) : 1;
     const m = buildModel(this.type, lvl, 0);
     m.group.traverse((o) => { if (o.isMesh) { o.material = HOLO; o.castShadow = o.receiveShadow = false; o.renderOrder = 16; } });
@@ -181,7 +177,7 @@ export class PlaceTool {
     this.pad.rotation.y = this.rot;
     this.pad.material.color.copy(this.err ? NO : OK);
     HOLO.color.copy(this.err ? NO : OK).lerp(new THREE.Color('#39c6ff'), 0.35);
-    const d = (FOOT[this.type] || [10, 9])[1] / 2 + 3;
+    const d = footBox(this.type)[3] + 2.4;
     this.arrow.position.set(this.x + Math.sin(this.rot) * d, y + 1.2, this.z + Math.cos(this.rot) * d);
     this.arrow.rotation.y = this.rot;
     this._stat();

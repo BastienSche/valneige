@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Valneige",
+    "slug": "valneige",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#0f1c33",
+    "assetBundlePatterns": [
+      "assets/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "requireFullScreen": true,
+      "bundleIdentifier": "fr.valneige.station"
+    },
+    "android": {
+      "package": "fr.valneige.station",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0f1c33"
+      }
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
+  }
+}

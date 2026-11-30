@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLOTS, BUILDINGS, DISTRICTS, FOOT, LIFTS, SLOPES, MASSIFS, THEME, diffOf, GAPS_X, STREET_Z, SNOW_Z, NORTH_Z, SOUTH_Z } from '../config.js';
+import { PLOTS, BUILDINGS, DISTRICTS, footBox, LIFTS, SLOPES, MASSIFS, THEME, diffOf, GAPS_X, STREET_Z, SNOW_Z, NORTH_Z, SOUTH_Z } from '../config.js';
 import { buildTerrain, heightAt, flatten, openNorth, growStart, growStep, massifDelta, massifGhost } from './terrain.js';
 import { findRun, smoothRun } from './router.js';
 import { Sky } from './sky.js';
@@ -11,6 +11,7 @@ import { Slope } from './slopes.js';
 import { GroundPath, ribbonGeometry } from './paths.js';
 import { Builder, ColorBuilder } from './builder.js';
 import { MAT, makeSign, setNightMaterials } from './materials.js';
+import { Batch } from './batch.js';
 import { buildModel, buildPlotMarker, BUILDING_DECOR } from './buildings.js';
 import { clamp, easeOutElastic, rand, pick } from '../util.js';
 
@@ -46,13 +47,14 @@ export class PlotEntity {
 
   /** vide la parcelle (vente) */
   clear() {
+    this.world.batch.touch();
     if (this.group) {
       this.world.scene.remove(this.group);
       this.world.pickables.delete(this.group);
       this.group.traverse((o) => o.geometry?.dispose());
     }
     this.showMarker(false);
-    if (this.ghost) { this.world.scene.remove(this.ghost); this.ghost = null; }
+    if (this.ghost) { this.world.scene.remove(this.ghost); this.ghost.traverse((o) => o.geometry?.dispose()); this.ghost = null; }
     this.world.fx.setEmitters('plot:' + this.id, null);
     this.group = this.model = this.stars = null;
     this.level = 0;
@@ -105,12 +107,14 @@ export class PlotEntity {
       this.ghost.visible = on && !this.level;
       if (this.level) {
         this.world.scene.remove(this.ghost);
+        this.ghost.traverse((o) => o.geometry?.dispose());
         this.ghost = null;
       }
     }
   }
 
   setLevel(level, instant) {
+    this.world.batch.touch();
     this.showMarker(false);
     if (this.ghost) this.ghost.visible = false;
     if (this.group) {
@@ -142,6 +146,7 @@ export class PlotEntity {
         s.position.x = (k - (n - 1) / 2) * 2.3;
         this.stars.add(s);
       }
+      this.stars.userData.live = true;
       this.stars.position.y = this.height + 2.2;
       this.group.add(this.stars);
     }
@@ -172,6 +177,7 @@ export class PlotEntity {
       if (this.first) this.group.scale.set(0.4 + 0.6 * Math.min(1.1, e), Math.max(0.01, e), 0.4 + 0.6 * Math.min(1.1, e));
       else this.group.scale.set(1, 0.7 + 0.3 * e, 1);
       if (this.anim >= 1) {
+        this.world.batch.touch();
         this.group.scale.setScalar(1);
         this.world.fx.confetti(this.pos.x, this.pos.y + 8, this.pos.z, 50);
       }
@@ -188,13 +194,14 @@ export class World {
     this.terrain = buildTerrain();
     scene.add(this.terrain);
     this.fx = new FX(scene);
+    this.batch = new Batch(scene);
     this.people = new People(scene, 500);
     this.massifs = {}; // sortis de terre
     this.growing = null;
     this.lifts = {};
     this.slopes = {};
     this.plots = {};
-    for (const id in LIFTS) this.lifts[id] = new Lift(scene, id, this.pickables);
+    for (const id in LIFTS) this._newLift(id);
     this._autoSlopes();
     for (const id in SLOPES) this.slopes[id] = new Slope(scene, id, this.pickables);
     for (const p of PLOTS) this.plots[p.id] = new PlotEntity(this, p);
@@ -265,8 +272,7 @@ export class World {
     this.flattenAt(tx, tz, 10);
     const [bx, bz] = LIFTS[id].base;
     this.flattenAt(bx, bz, 8);
-    const l = new Lift(this.scene, id, this.pickables);
-    this.lifts[id] = l;
+    const l = this._newLift(id);
     const c = this._liftCorridor(id);
     this.nature.addCorridor(c.id, c.test);
     return l;
@@ -324,8 +330,8 @@ export class World {
   // ───────────── ville ─────────────
   /** prépare le sol d'un bâtiment : terrasse et déboisement */
   prepare(type, x, z, rot) {
-    const [w, d] = FOOT[type] || [10, 9];
-    const R = Math.max(w, d) / 2;
+    const F = footBox(type, rot);
+    const R = Math.max(-F[0], F[1], -F[2], F[3]);
     let lo = 1e9, hi = -1e9;
     for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) { const h = heightAt(x + a * R, z + b * R); lo = Math.min(lo, h); hi = Math.max(hi, h); }
     this.nature.clearZone((a, b) => Math.abs(a - x) < R + 2 && Math.abs(b - z) < R + 2, false);
@@ -512,6 +518,21 @@ export class World {
     for (const s of [-1, 1]) posts.cyl(0.18, 0.22, 4.4, 6, MAT.woodDark, p.x + 8 + s * 5.4, y0 + 2.2, p.z + 21.8);
     grp.add(posts.build());
     this.scene.add(grp);
+  }
+
+  _newLift(id) {
+    const l = new Lift(this.scene, id, this.pickables);
+    l.onChange = () => this.batch.touch();
+    this.lifts[id] = l;
+    return l;
+  }
+
+  /** éléments immobiles à fusionner */
+  _static() {
+    const out = [];
+    for (const id in this.plots) { const e = this.plots[id]; if (e.group && e.anim >= 1) out.push(e.group); }
+    for (const id in this.lifts) { const l = this.lifts[id]; if (l.built && l.anim >= 1) out.push(...[l.merged, l.stationB, l.stationT, ...(l.cables || [])].filter(Boolean)); }
+    return out;
   }
 
   removeSlope(id) {
@@ -803,6 +824,7 @@ export class World {
       this.slopes[id].lod(ctx.cam);
     }
     for (const id in this.plots) this.plots[id].update(dtReal);
+    this.batch.update(dtReal, () => this._static());
     this.nature.update(dtReal);
     this._updateGrowth(dtReal);
     this.fx.update(dtReal, focus, weather, this.sky.night, dist, this.sky.clear);

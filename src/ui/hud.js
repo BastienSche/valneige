@@ -3,7 +3,7 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { setSound, setMusic, sfx } from '../audio.js';
-import { canVibrate, setHaptics, isIOS, standalone, clearSave } from '../native.js';
+import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
@@ -40,13 +40,18 @@ export class HUD {
     this._events();
     this._makePins();
     this._lvlBadge();
-    window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || this.ski?.active) return;
-      if (this.draw?.active) this.draw.cancel();
-      else if (this.place?.active) this.place.cancel();
-      else if (this.modal.classList.contains('open')) return;
-      else if (this.sheet.classList.contains('open')) this.goBack();
-    });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.ski?.active) this.back(); });
+  }
+
+  /** touche Échap ou bouton retour d'Android : vrai si quelque chose a été fermé */
+  back() {
+    if (this.ski?.active) this.ski.quit();
+    else if (this.draw?.active) this.draw.cancel();
+    else if (this.place?.active) this.place.cancel();
+    else if (this.modal.classList.contains('open')) return true;
+    else if (this.sheet.classList.contains('open')) this.goBack();
+    else return false;
+    return true;
   }
 
   // ────────── structure ──────────
@@ -130,7 +135,7 @@ export class HUD {
     g.on('bubble', (v, e) => this._bubble(v, e));
     g.on('stale', () => {
       this._modal('<h2>👀 Partie ouverte ailleurs</h2><p class="sub">Un autre onglet joue cette partie et a avancé depuis. Pour ne rien perdre, cet onglet ne sauvegarde plus.</p><button class="big ok">Reprendre la partie ici</button>');
-      this.modal.querySelector('.ok').addEventListener('click', () => location.reload());
+      this.modal.querySelector('.ok').addEventListener('click', () => reload());
     });
     g.on('combo', (c, st) => {
       this.banner(`COMBO ${'★'.repeat(st)}`, `${c.name} : +${c.pct * st} % ${c.cats.map((k) => CAT_LABEL[k]).join(' et ')}`, c.icon, 'gold');
@@ -181,6 +186,11 @@ export class HUD {
   resize() {
     this.w = window.innerWidth;
     this.h = window.innerHeight;
+    // taille de l'interface : plus compacte sur téléphone, réglable
+    const phone = Math.min(this.w, this.h) <= 500;
+    const auto = !phone ? 1 : this.w > this.h ? clamp(this.h / 430, 0.7, 0.9) : clamp(this.h / 850, 0.76, 0.92);
+    this.ui = auto * (this.g.state.settings.ui || 1);
+    document.documentElement.style.setProperty('--ui', this.ui.toFixed(3));
     this.land = this.w > this.h && this.h <= 560; // téléphone couché : panneaux sur le côté
     if (this.sheet?.classList.contains('open')) this._shift();
     else if (this.rig) this.rig.shiftTo = this.rig.shiftXTo = 0;
@@ -189,7 +199,7 @@ export class HUD {
   toast(msg, icon = '', kind = '') {
     const t = el('toast ' + kind, `${icon} ${esc(msg)}`);
     this.toasts.append(t);
-    while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
+    while (this.toasts.children.length > 2) this.toasts.firstChild.remove();
     setTimeout(() => { t.style.opacity = 0; }, 2600);
     setTimeout(() => t.remove(), 3000);
   }
@@ -282,7 +292,7 @@ export class HUD {
       const behind = s.z > 1;
       let x = (s.x * 0.5 + 0.5) * this.w, y = (-s.y * 0.5 + 0.5) * this.h;
       if (behind) { x = this.w - x; y = this.h * 0.8; }
-      const cx = clamp(x, 34, this.w - 34), cy = this.land ? clamp(y, 120, this.h - 90) : clamp(y, 190, this.h - 130);
+      const cx = clamp(x, 34, this.w - (y > this.h * 0.4 ? 76 : 34)), cy = this.land ? clamp(y, 120, this.h - 90) : clamp(y, 190, this.h - 130);
       p.edge = behind || Math.abs(cx - x) > 1 || Math.abs(cy - y) > 1;
       p.el.classList.toggle('edge', p.edge);
       p.el.style.display = busy ? 'none' : '';
@@ -484,7 +494,7 @@ export class HUD {
   }
 
   _cardHover(c, kind, id) {
-    c.addEventListener('pointerenter', () => this.hover(kind, id));
+    c.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') this.hover(kind, id); });
     c.addEventListener('pointerleave', () => this.hover(null));
   }
 
@@ -658,8 +668,9 @@ export class HUD {
 
   /** laisse visible ce qu'on regarde, au-dessus ou à côté du panneau */
   _shift() {
-    this.rig.shiftTo = this.h > this.w ? (this.sheet.offsetHeight / this.h) * 0.46 : 0;
-    this.rig.shiftXTo = this.land ? (this.sheet.offsetWidth / this.w) * 0.5 : 0;
+    const b = this.sheet.getBoundingClientRect();
+    this.rig.shiftTo = this.h > this.w ? Math.min(0.34, (b.height / this.h) * 0.46) : 0;
+    this.rig.shiftXTo = this.land ? Math.min(0.3, (b.width / this.w) * 0.5) : 0;
   }
 
   _reopen(p) {
@@ -885,12 +896,12 @@ export class HUD {
       <div class="body">
         <div class="sec">Nom de la station</div>
         <input class="field" id="o-name" maxlength="14" value="${esc(S.name)}" autocomplete="off" enterkeyhint="done" />
-        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div>
+        <div class="row2"><button class="big alt" id="o-sound"></button><button class="big alt" id="o-music"></button></div><div class="row2"><button class="big alt" id="o-q"></button>${canVibrate ? '<button class="big alt" id="o-v"></button>' : ''}</div><button class="big alt" id="o-ui"></button>
         ${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div>
         <div class="sec">Ma partie</div>
-        <p class="desc">La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.</p>
+        <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><button class="big alt" id="o-bak">🕘 Copies de secours</button>
         <div class="sec">Danger</div>
         <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}
@@ -900,12 +911,14 @@ export class HUD {
       q('o-sound').textContent = S.settings.sound ? '🔊 Son activé' : '🔇 Son coupé';
       q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
       q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
+      q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
     };
     ui();
     q('o-sound').addEventListener('click', () => { S.settings.sound = !S.settings.sound; setSound(S.settings.sound); sfx('click'); ui(); });
     q('o-music').addEventListener('click', () => { S.settings.music = !S.settings.music; setMusic(S.settings.music); sfx('click'); ui(); });
     q('o-q').addEventListener('click', () => { S.settings.quality = S.settings.quality === 'high' ? 'low' : 'high'; this.onQuality?.(); sfx('click'); ui(); });
+    q('o-ui').addEventListener('click', () => { const L = [0.85, 1, 1.15]; S.settings.ui = L[(L.indexOf(S.settings.ui || 1) + 1) % 3]; this.resize(); this.g.save(); sfx('click'); ui(); });
     q('o-v')?.addEventListener('click', () => { S.settings.haptics = !S.settings.haptics; setHaptics(S.settings.haptics); sfx('click'); ui(); });
     q('o-name').addEventListener('change', (e) => {
       S.name = e.target.value.trim() || 'Valneige';
@@ -926,7 +939,7 @@ export class HUD {
     q('o-all')?.addEventListener('click', (e) => {
       if (!armed2) { armed2 = true; e.target.textContent = 'Vraiment tout effacer ? Touche encore'; return; }
       this.g.noSave = true;
-      Promise.all([META_KEY, ...ORDER.map(saveKey)].map(clearSave)).finally(() => location.reload());
+      Promise.all([META_KEY, ...ORDER.map(saveKey)].map(clearSave)).finally(() => reload());
     });
   }
 
@@ -956,7 +969,7 @@ export class HUD {
     if (g.offline) {
       const h = Math.floor(g.offline.secs / 3600), m = Math.floor((g.offline.secs % 3600) / 60);
       this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);
-    } else if (!g.state.intro && !new URLSearchParams(location.search).has('partie')) {
+    } else if (!g.state.intro && !new URLSearchParams(location.search).has('partie') && !hostTransfer()) {
       g.state.intro = true;
       setTimeout(() => this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
         <div class="box">

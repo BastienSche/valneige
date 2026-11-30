@@ -5,20 +5,24 @@ import { heightAt, normalAt, HALF } from './terrain.js';
 import { Noise } from '../noise.js';
 import { THEME, TERRAIN } from '../config.js';
 import { mulberry32, smoothstep, clamp } from '../util.js';
+import { mobile } from '../native.js';
+
+const LIGHT = mobile;
 
 function pineGeometry(variant) {
   const cb = new ColorBuilder();
   const green = variant ? THEME.pines[2] : THEME.pines[0];
   const green2 = variant ? THEME.pines[3] : THEME.pines[1];
   cb.cyl(0.18, 0.26, 1.4, 5, '#5a3a22', 0, 0.7, 0);
-  const layers = variant ? 4 : 3;
+  const layers = variant && !LIGHT ? 4 : 3;
+  const seg = LIGHT ? 5 : 7;
   for (let i = 0; i < layers; i++) {
     const r = (variant ? 1.9 : 2.3) * (1 - i * 0.22);
     const h = (variant ? 2.4 : 2.7) * (1 - i * 0.1);
     const y = 1.0 + i * (variant ? 1.45 : 1.6);
-    cb.add(new THREE.ConeGeometry(r, h, 7), i % 2 ? green2 : green, { x: 0, y: y + h / 2, z: 0, ry: i * 0.6 });
+    cb.add(new THREE.ConeGeometry(r, h, seg, 1, LIGHT), i % 2 ? green2 : green, { x: 0, y: y + h / 2, z: 0, ry: i * 0.6 });
     // neige sur les branches
-    cb.add(new THREE.ConeGeometry(r * 0.72, h * 0.42, 7, 1, true), '#f2f6fb', { x: 0, y: y + h * 0.8, z: 0, ry: i * 0.6 + 0.3 });
+    cb.add(new THREE.ConeGeometry(r * 0.72, h * 0.42, seg, 1, true), '#f2f6fb', { x: 0, y: y + h * 0.8, z: 0, ry: i * 0.6 + 0.3 });
   }
   return cb.build();
 }
@@ -61,7 +65,7 @@ export class Nature {
       const dens = noise.fbm(x * 0.012, z * 0.012, 3) * 0.5 + 0.5;
       const alt = 1 - smoothstep(70 * TERRAIN.rise / 95, 125 * TERRAIN.rise / 95, h);
       const nearVillage = (z > 40 && z < 150 && Math.abs(x - 10) < 175) ? 0.55 : 1;
-      if (rnd() > dens * dens * 2.1 * alt * nearVillage * THEME.trees) continue;
+      if (rnd() > dens * dens * 2.1 * alt * nearVillage * THEME.trees * (LIGHT ? 0.72 : 1)) continue;
       const tags = [];
       for (const c of corridors) if (c.test(x, z)) tags.push(c.id);
       items.push({ x, y: h, z, s: 0.8 + rnd() * 0.75, ry: rnd() * Math.PI * 2, v: rnd() < 0.45 ? 1 : 0, tags, hidden: false, anim: 0 });
@@ -177,7 +181,7 @@ export class Nature {
       }
       if (n.y < 0.74 || h > M.treeline) continue;
       const dens = noise.fbm(x * 0.012, z * 0.012, 3) * 0.5 + 0.5;
-      if (rnd() > dens * dens * 1.9 * THEME.trees * (1 - smoothstep(M.treeline - 70, M.treeline, h))) continue;
+      if (rnd() > dens * dens * 1.9 * THEME.trees * (LIGHT ? 0.7 : 1) * (1 - smoothstep(M.treeline - 70, M.treeline, h))) continue;
       trees.push({ x, y: h, z, s: 0.8 + rnd() * 0.75, ry: rnd() * Math.PI * 2, v: rnd() < 0.45 ? 1 : 0, tags: [], hidden: false, anim: 0 });
       if (trees.length > 1500) break;
     }

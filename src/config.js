@@ -214,12 +214,22 @@ Object.assign(BUILDINGS, {
 export const CATS = { service: '🎟️ Services', food: '🍽️ Restauration', lodging: '🛏️ Hébergement', fun: '🎳 Loisirs et commerces', deco: '✨ Décoration' };
 for (const [k, c] of Object.entries({ billetterie: 'service', toilettes: 'service', location: 'service', ecole: 'service', secours: 'service', parking: 'service', bar: 'food', restaurant: 'food', chalet: 'lodging', hotel: 'lodging', spa: 'fun' })) BUILDINGS[k].cat = c;
 
-// emprise au sol [largeur, profondeur]
+// emprise au sol à la taille maximale [x0, x1, z0, z1] (entrée vers +z) : un bâtiment qui s'améliore ne déborde jamais sur ses voisins
 export const FOOT = {
-  billetterie: [10, 8], bar: [13, 13], toilettes: [8, 7], location: [12, 8], restaurant: [16, 16], ecole: [12, 10], secours: [10, 8], chalet: [11, 10], hotel: [28, 15], spa: [17, 17], parking: [28, 24],
-  auberge: [14, 11], residence: [18, 13], palace: [30, 19], creperie: [10, 11], gastro: [16, 14], boutique: [12, 10], patinoire: [20, 20], cinema: [18, 15], club: [15, 13], garderie: [16, 10], office: [12, 9], clinique: [18, 11],
-  dBonhomme: [3, 3], dBanc: [5, 3], dSapin: [5, 5], dFontaine: [8, 8], dArche: [11, 3], dKiosque: [9, 9], dStatue: [5, 5], dTour: [7, 7], refuge: [16, 15], restoAlt: [16, 15], igloo: [9, 9],
+  billetterie: [-9, 9, -5, 9], bar: [-10, 8, -5.5, 11.2], toilettes: [-6.5, 7, -3.5, 4], location: [-9, 9, -5.5, 6], restaurant: [-10, 10, -6.5, 11.2], ecole: [-10, 10, -6, 8.5], secours: [-9, 6.5, -6, 5.5],
+  chalet: [-8, 8.5, -6, 7.5], hotel: [-17, 15, -7.5, 12], spa: [-8.5, 11, -5, 14], parking: [-18, 18, -13, 13],
+  auberge: [-8, 9.5, -6, 6.5], residence: [-10, 10, -6, 8.5], palace: [-18, 18, -7.5, 14.5], creperie: [-5.5, 5.5, -3.5, 8], gastro: [-9, 9, -6, 9.5], boutique: [-7.5, 7.5, -4.5, 5.5],
+  patinoire: [-12.5, 12.5, -12.5, 13], cinema: [-9.5, 9.5, -6, 8], club: [-9, 9, -6, 8], garderie: [-10.5, 11, -4.5, 5], office: [-9, 9, -4.5, 5], clinique: [-8.5, 11.5, -5, 5],
+  dBonhomme: [-1.5, 1.5, -1.5, 1.5], dBanc: [-2, 2.5, -1.5, 1.5], dSapin: [-2.2, 2.2, -2.2, 2.2], dFontaine: [-3.6, 3.6, -3.6, 3.6], dArche: [-5, 6.5, -1.2, 1.2], dKiosque: [-4, 4, -4, 4], dStatue: [-2, 2, -2, 2], dTour: [-2.5, 2.5, -2.5, 2.5],
+  refuge: [-13, 13, -6.5, 13], restoAlt: [-13, 13, -6.5, 13], igloo: [-11, 12, -6, 9],
 };
+/** emprise tournée, relative au centre : [x0, x1, z0, z1] */
+export function footBox(type, rot = 0) {
+  const [a, b, c, d] = FOOT[type] || [-5, 5, -4.5, 4.5];
+  const C = Math.round(Math.cos(rot)), S = Math.round(Math.sin(rot));
+  const p = [[a, c], [b, c], [a, d], [b, d]].map(([x, z]) => [x * C + z * S, -x * S + z * C]);
+  return [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))];
+}
 // ruelles piétonnes entre les rues
 export const ALLEYS = [-57, 16, 96];
 export const TOWN = [[-106, 45, 118, 108], [114, 82, 162, 118]];

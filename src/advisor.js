@@ -191,7 +191,11 @@ export function advise(g) {
     if (i?.upCost != null) add({ icon: i.icon, title: `Améliorer : ${i.name}`, why: 'La plus longue attente aux remontées', gain: 'Skieurs plus heureux', cost: i.upCost, act: { t: 'sel', kind: 'lift', id: w.id }, key: 'lift' + w.id, score: 87 });
     else add({ icon: '🚠', title: 'Installer une remontée', why: 'Trop d’attente partout', gain: 'Skieurs plus heureux', act: { t: 'lift' }, key: 'newlift', score: 80 });
   }
-  if ((C.crowd || 0) > MIN) add({ icon: '✏️', title: 'Tracer une nouvelle piste', why: 'Les pistes sont bondées', gain: 'Plus de plaisir', act: { t: 'slope' }, key: 'newslope', score: 82 });
+  // trop de pistes pour trop peu de remontées : c'est une remontée qu'il faut
+  const nL = Object.keys(S.lifts).length, nS = Object.keys(S.slopes).length;
+  const few = nS > nL * 3.5;
+  if (few && nS > 5) add({ icon: '🚠', title: 'Installer une remontée', why: `${nS} pistes pour ${nL} remontées seulement`, gain: 'Plus de descentes, moins d’attente', act: { t: 'lift' }, key: 'newlift', score: 83 });
+  if ((C.crowd || 0) > MIN && !few) add({ icon: '✏️', title: 'Tracer une nouvelle piste', why: 'Les pistes sont bondées', gain: 'Plus de plaisir', act: { t: 'slope' }, key: 'newslope', score: 82 });
   const ratio = S.ticketPrice / g.fairPrice();
   if (ratio < 0.82 && S.totals.visitors > 10) { const p = Math.round(g.fairPrice() * 0.96); add({ icon: '💶', title: `Forfait à ${fmtMoney(p)}`, why: 'Ton forfait est trop bon marché', gain: `≈ +${fmtShort((p - S.ticketPrice) * Math.max(20, S.history.at(-1)?.visitors || S.today.visitors))} / jour`, act: { t: 'price', v: p }, key: 'price', score: 93 }); }
   if (ratio > 1.18 || (C.price || 0) > 4) { const p = Math.round(g.fairPrice()); if (p < S.ticketPrice) add({ icon: '💶', title: `Forfait à ${fmtMoney(p)}`, why: 'Trop cher : des visiteurs renoncent', gain: 'Plus de monde', act: { t: 'price', v: p }, key: 'price', score: 92 }); }
@@ -217,12 +221,12 @@ export function advise(g) {
     if (i.count || !i.reqOk || BUILDINGS[t].mountain || BUILDINGS[t].kind === 'deco' || !BUILDINGS[t].cat) continue;
     add({ icon: i.icon, title: `Construire : ${i.name}`, why: 'Tu n’en as pas encore', gain: i.def.price ? `Nouvelle recette · +${i.def.appeal[0]} attractivité` : `+${i.def.appeal[0]} attractivité`, cost: i.cost, act: { t: 'place', type: t }, key: t, score: 66 });
   }
-  for (const id in LIFTS) { const i = g.info('lift', id); if (!i.level && i.reqOk) add({ icon: i.icon, title: i.name, why: 'Ouvre un nouveau secteur', gain: `+${i.def.appeal[0]} attractivité`, cost: i.cost, act: { t: 'sel', kind: 'lift', id }, key: 'lift' + id, score: 76 }); }
+  for (const id in LIFTS) { const i = g.info('lift', id); if (!i.level && i.reqOk) add({ icon: i.icon, title: i.name, why: 'Ouvre un nouveau secteur', gain: `+${i.def.appeal[0]} attractivité`, cost: i.cost, act: { t: 'sel', kind: 'lift', id }, key: 'lift' + id, score: S.money > i.cost * 1.15 ? 89 : 77 }); }
   for (const id in SLOPES) { const i = g.info('slope', id); if (!i.level && i.reqOk && !i.def.bundled) { add({ icon: i.icon, title: i.name, why: 'Piste prête à ouvrir', gain: `+${DIFF[i.def.diff].appeal} attractivité`, cost: i.cost, act: { t: 'sel', kind: 'slope', id }, key: 'slope', score: 68 }); } }
   const ms = Object.keys(MASSIFS).map((id) => g.massifInfo(id)).find((i) => !i.level && i.reqOk);
-  if (ms) add({ icon: ms.icon, title: ms.name, why: 'Agrandis la montagne', gain: `+${ms.def.slopes} pistes · +${ms.def.skiers} skieurs`, cost: ms.cost, act: { t: 'massif', id: ms.id }, key: 'massif', score: 78, goal: true });
+  if (ms) add({ icon: ms.icon, title: ms.name, why: 'Agrandis la montagne', gain: `+${ms.def.slopes} pistes · +${ms.def.skiers} skieurs`, cost: ms.cost, act: { t: 'massif', id: ms.id }, key: 'massif', score: S.money > ms.cost * 1.2 ? 88 : 78, goal: true });
   const ds = Object.keys(DISTRICTS).map((id) => g.districtInfo(id)).find((i) => !i.own && i.reqOk);
-  if (ds) add({ icon: ds.def.icon, title: ds.def.name, why: 'Plus de place et des limites plus hautes', gain: `+${ds.def.appeal} attractivité`, cost: ds.cost, act: { t: 'district', id: ds.id }, key: 'district', score: 65, goal: true });
+  if (ds) add({ icon: ds.def.icon, title: ds.def.name, why: 'Plus de place et des limites plus hautes', gain: `+${ds.def.appeal} attractivité`, cost: ds.cost, act: { t: 'district', id: ds.id }, key: 'district', score: S.money > ds.cost * 2 ? 81 : 65, goal: true });
   const next = ORDER[ORDER.indexOf(g.station) + 1];
   if (next && !meta.owned.includes(next) && (meta.stats[g.station]?.stars || 0) >= 3) add({ icon: STATIONS[next].icon, title: `Partir pour ${STATIONS[next].name}`, why: 'Tu as tes 3 étoiles !', gain: `Montants ×${STATIONS[next].mult}`, cost: STATIONS[next].cost, act: { t: 'map' }, key: 'station', score: 85, goal: true });
   // 4. améliorations qui se remboursent vite

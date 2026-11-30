@@ -46,9 +46,10 @@ function handler(req, res, next) {
   const ip = req.socket.remoteAddress || '';
   const k = u.searchParams.get('k') || '';
   // « recent » : l'icône de l'écran d'accueil du téléphone qui vient d'utiliser le QR code
-  const e = k === 'recent' ? [...store.values()].find((x) => x.ip && x.ip === ip) : store.get(k);
+  // « expo » : l'application Expo Go du réseau local, pendant les 20 minutes qui suivent « Continuer sur mon iPhone »
+  const e = k === 'recent' ? [...store.values()].find((x) => x.ip && x.ip === ip) : k === 'expo' ? [...store.values()][0] : store.get(k);
   if (!e || Date.now() - e.t > 20 * 60000) { send(404, '', 'text/plain'); return; }
-  e.ip = ip;
+  if (k !== 'expo') e.ip = ip;
   send(200, e.data, 'text/plain');
 }
 

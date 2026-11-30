@@ -7,7 +7,7 @@ import { CAMPAIGNS, questDef } from '../progress.js';
 import { heightAt, slopeAt, normalAt } from '../world/terrain.js';
 import { fmtMoney, fmtShort, clamp } from '../util.js';
 import { sfx } from '../audio.js';
-import { native, standalone } from '../native.js';
+import { native, expo, standalone, reload, hostTransfer, transferSeen } from '../native.js';
 import { estimate, gainText, gained, gainedAll } from '../skills.js';
 import { backups, exportCode, readCode, applyImport, restoreBackup } from '../saves.js';
 
@@ -209,24 +209,29 @@ const METHODS = {
       const { url, qr } = await r.json();
       const n = qr.length;
       box.innerHTML = `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect x="-3" y="-3" width="${n + 6}" height="${n + 6}" fill="#fff"/><path fill="#000" d="${qr.map((row, y) => [...row].map((b, x) => (b === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('')}"/></svg>
-        <ol><li>Mets l’iPhone sur le <b>même Wi-Fi</b> que le Mac (ou le Mac sur le partage de connexion de l’iPhone).</li><li>Scanne avec l’<b>appareil photo</b>.</li><li>Touche « Jouer avec cette partie ».</li><li>Plein écran : <b>Partager → Sur l’écran d’accueil</b>, puis ouvre l’icône : elle te repropose ta partie.</li></ol><p class="desc center">Valable 20 minutes. Laisse le terminal du jeu ouvert.<br><small>${esc(url)}</small></p>`;
+        <ol><li>Mets l’iPhone sur le <b>même Wi-Fi</b> que le Mac (ou le Mac sur le partage de connexion de l’iPhone).</li><li>Scanne avec l’<b>appareil photo</b>.</li><li>Touche « Jouer avec cette partie ».</li><li>Plein écran : <b>Partager → Sur l’écran d’accueil</b>, puis ouvre l’icône : elle te repropose ta partie.</li></ol><p class="desc center">📲 Avec <b>Expo Go</b> (« npm run expo ») : pas besoin de ce code, ouvre le jeu et il te propose ta partie.</p><p class="desc center">Valable 20 minutes. Laisse le terminal du jeu ouvert.<br><small>${esc(url)}</small></p>`;
     } catch { box.innerHTML = '<p class="desc center">Le serveur du jeu ne répond pas. Vérifie que « npm run dev » tourne sur ce Mac, ou utilise 📤 Copier.</p>'; }
   },
 
   /** ouvert depuis le QR code */
   async receive() {
     const asked = new URLSearchParams(location.search).get('partie');
-    const k = asked || (standalone && !native && !this.g.hadSave ? 'recent' : null);
-    if (!k) return;
+    const code = hostTransfer();
+    const k = asked || (standalone && !native && !expo && !this.g.hadSave ? 'recent' : null);
+    if (!k && !code) return;
     try {
-      const r = await fetch('/__partie?k=' + encodeURIComponent(k));
-      if (!r.ok) throw new Error('Ce QR code a expiré, affiches-en un nouveau.');
-      const d = await readCode(await r.text());
+      let text = code;
+      if (!code) {
+        const r = await fetch('/__partie?k=' + encodeURIComponent(k));
+        if (!r.ok) throw new Error('Ce QR code a expiré, affiches-en un nouveau.');
+        text = await r.text();
+      }
+      const d = await readCode(text);
       const c = d.s[d.m.current] || Object.values(d.s)[0];
       this._modal(`<h2>📱 Ta partie du Mac</h2><p class="sub">Niveau ${c.level} · Jour ${c.day} · ${fmtMoney(c.money)}</p><button class="big ok">Jouer avec cette partie</button><button class="big alt ok2">Non, garder celle d’ici</button>`);
-      this.modal.querySelector('.ok').addEventListener('click', () => applyImport(this.g, d));
-      this.modal.querySelector('.ok2').addEventListener('click', () => { this.modal.classList.remove('open'); history.replaceState(null, '', location.pathname); });
-    } catch (e) { if (asked) this.toast(e.message || 'Transfert impossible', '📱', 'bad'); }
+      this.modal.querySelector('.ok').addEventListener('click', () => { transferSeen(); applyImport(this.g, d); });
+      this.modal.querySelector('.ok2').addEventListener('click', () => { this.modal.classList.remove('open'); if (code) { transferSeen(); this.welcome(); } else history.replaceState(null, '', location.pathname); });
+    } catch (e) { if (code) transferSeen(); if (asked || code) this.toast(e.message || 'Transfert impossible', '📱', 'bad'); }
   },
 
   async openExport() {
@@ -481,7 +486,7 @@ const METHODS = {
     o.className = 'travel';
     o.innerHTML = `<div><i>✈️</i><h1>${esc(st.name)}</h1><p>${esc(st.stars)}</p></div>`;
     document.getElementById('app').append(o);
-    setTimeout(() => location.reload(), 1300);
+    setTimeout(() => reload(), 1300);
   },
 };
 

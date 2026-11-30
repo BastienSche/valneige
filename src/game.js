@@ -1,13 +1,13 @@
 import {
   BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, DIFF, FUN, OBJECTIVES, WEATHERS, SLOPE_LEVELS, LIFT_TYPES,
   T_ARRIVE, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_END, T_MORNING, SEC_PER_MIN_DAY, SEC_PER_MIN_NIGHT,
-  START_MONEY, START_TICKET, BASE_CAPACITY, lv, gx, slopeQ, goldCost, MAX_LEVEL, ECON, THEME, DISTRICTS, TOWN, FOOT, STYLES, LIFT_KITS, LIFT_NAMES, PISTE_NAMES, MAX_SLOPES, MAX_LIFTS, RANKS, xpFor, diffOf,
+  START_MONEY, START_TICKET, BASE_CAPACITY, lv, gx, slopeQ, goldCost, MAX_LEVEL, ECON, THEME, DISTRICTS, TOWN, STYLES, LIFT_KITS, LIFT_NAMES, PISTE_NAMES, MAX_SLOPES, MAX_LIFTS, RANKS, xpFor, diffOf,
 } from './config.js';
 import { Facility } from './sim/facility.js';
 import { VisitorSim } from './sim/visitors.js';
 import { clamp, lerp, pick, weightedPick, rand, fmtMoney } from './util.js';
 import { heightAt } from './world/terrain.js';
-import { storeSave, clearSave } from './native.js';
+import { storeSave, clearSave, reload } from './native.js';
 import { meta, saveMeta, saveKey, talent } from './meta.js';
 import { CAMPAIGNS, newQuests, questDef } from './progress.js';
 import { smoothRun } from './world/router.js';
@@ -47,7 +47,7 @@ function freshState() {
     weather: 'sun', nextWeather: 'cloud', powder: false,
     plots: {}, lifts: {}, slopes: {}, guests: {}, today: newDay(), history: [],
     totals: { visitors: 0, earned: 0, bestProfit: 0, bestVisitors: 0, bestRides: 0 },
-    objectives: [], opt: {}, hist: {}, risk: {}, camp: null, quests: null, custom: { slopes: [], lifts: [], plots: [], n: 0 }, place: {}, districts: {}, massifs: {}, xp: 0, level: 1, ski: {}, flags: {}, boost: 0, settings: { sound: true, music: true, haptics: true, quality: 'high' }, savedAt: Date.now(), closed: false, intro: false,
+    objectives: [], opt: {}, hist: {}, risk: {}, camp: null, quests: null, custom: { slopes: [], lifts: [], plots: [], n: 0 }, place: {}, districts: {}, massifs: {}, xp: 0, level: 1, ski: {}, flags: {}, boost: 0, settings: { sound: true, music: true, haptics: true, quality: 'high', ui: 1 }, savedAt: Date.now(), closed: false, intro: false,
   };
 }
 
@@ -131,7 +131,7 @@ export class Game {
   reset() {
     this.backupNow('avant remise à zéro');
     this.noSave = true;
-    clearSave(this.key).finally(() => location.reload());
+    clearSave(this.key).finally(() => reload());
   }
 
   _restore() {
@@ -311,6 +311,7 @@ export class Game {
     if (this.customCount('slopes') >= this.maxSlopes()) { this.toast('Nombre maximum de pistes atteint', '🚫', 'bad'); return null; }
     if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
     this._spend(quote.cost);
+    this._note('newslope');
     const id = 'c' + ++S.custom.n;
     const u = quote.cost;
     const d = {
@@ -346,6 +347,7 @@ export class Game {
     if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
     this._spend(quote.cost);
     const K = LIFT_KITS[type];
+    this._note('newlift');
     const id = 'l' + ++S.custom.n;
     const d = {
       id, custom: true, name: `${K.label} ${this.freeName(LIFT_NAMES, Object.values(LIFTS).map((l) => l.name.split(' ').slice(1).join(' ')))}`,

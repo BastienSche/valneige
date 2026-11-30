@@ -124,6 +124,8 @@ export class DrawTool {
 
   _enter(mode) {
     this.back = this.hud.keepNav();
+    if (this.mode) this.stop();
+    this.hud.place?.stop();
     this.hud.closeSheet();
     this.mode = mode;
     this.hud.setHidden(true);
@@ -142,6 +144,8 @@ export class DrawTool {
 
   stop() {
     if (!this.mode) return;
+    this.ptrs.clear();
+    this.dragging = false;
     this.mode = null;
     const c = this.rig.c;
     c.touches.ONE = this._old.one;

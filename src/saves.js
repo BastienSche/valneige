@@ -1,6 +1,6 @@
 // Copies de secours et transfert de partie (d'un onglet, d'un port ou d'un appareil à l'autre).
 import { meta, META_KEY, saveKey } from './meta.js';
-import { storeSave } from './native.js';
+import { storeSave, reload } from './native.js';
 
 const KEEP = 8;
 const bakKey = (key) => key + '.bak';
@@ -68,12 +68,12 @@ export function applyImport(game, d) {
   for (const id in d.s) storeSave(saveKey(id), JSON.stringify({ ...d.s[id], savedAt: now, sid: '' }));
   Object.assign(meta, d.m);
   storeSave(META_KEY, JSON.stringify(meta));
-  location.replace(location.pathname);
+  reload(true);
 }
 
 export function restoreBackup(game, b) {
   game.backupNow('avant restauration');
   game.noSave = true;
   storeSave(game.key, JSON.stringify({ ...JSON.parse(b.json), savedAt: Date.now(), sid: '' }));
-  location.reload();
+  reload();
 }

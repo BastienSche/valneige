@@ -6,11 +6,26 @@ Jeu de gestion de station de ski en 3D pour iPhone (portrait, tactile). Three.js
 
     npm install
     npm run dev       # navigateur : http://localhost:5173
+    npm run expo      # le jeu dans l'application Expo Go (voir plus bas)
     npm run iphone    # QR code à scanner avec l'iPhone (même Wi-Fi ou partage de connexion)
 
 Pour continuer **ta** partie sur l'iPhone : dans le jeu sur le Mac, Réglages → « Continuer sur mon iPhone », puis scanne le QR code.
 
 Sur l'iPhone, dans Safari : Partager → « Sur l'écran d'accueil » pour jouer en plein écran.
+
+## Application Expo Go (iPhone, gratuit)
+
+    npm run expo
+
+1. Installe **Expo Go** depuis l'App Store (compatible SDK 58).
+2. iPhone et Mac sur le même Wi-Fi.
+3. Scanne le QR code du terminal avec l'appareil photo : le jeu s'ouvre dans Expo Go.
+
+- Le Wi-Fi bloque les appareils entre eux : `npm run expo -- --tunnel`.
+- Reprendre la partie du Mac : lance aussi `npm run dev`, ouvre le jeu, **Réglages → 📱 Continuer sur mon iPhone**, puis ouvre le jeu dans Expo Go : il propose la partie (pendant 20 minutes).
+- Le Mac doit rester allumé avec `npm run expo` quand on ouvre le jeu.
+- `scripts/expo.mjs` compile le jeu en un seul fichier (`expo-app/game.js`, non versionné) ; `expo-app/App.js` ajoute vibrations, sauvegarde durable, écran qui ne s'éteint pas et bouton retour Android.
+- Workflow « Expo Go » : ouvre le jeu dans un iPhone simulé et garde des captures.
 
 ## Application iPhone (Xcode)
 
@@ -41,7 +56,8 @@ Sans Xcode : `gh workflow run ios.yml`, puis `gh run download` récupère l'app 
 - `src/world/` : terrain (massifs qui poussent), nature, remontées, pistes, bâtiments, ciel, effets, `router.js` (descentes automatiques)
 - `src/draw.js` : tracé des pistes et remontées ; `src/place.js` : placement des bâtiments
 - `src/ski.js` : mode « je skie » ; `src/hazards.js` : avalanches et volcan ; `src/extras.js` : cadeaux, Yéti
-- `src/native.js` : iPhone (vibrations, sauvegarde durable, pause) ; `src/audio.js` : sons et musique
+- `src/touch.js` : gestes de la caméra (glisser, pincer, tourner, incliner) ; `src/world/batch.js` : fusion des objets fixes pour alléger le rendu
+- `src/native.js` : iPhone, Capacitor ou Expo (vibrations, sauvegarde durable, pause) ; `src/audio.js` : sons et musique
 - `src/saves.js` : copies de secours et transfert de partie ; `src/skills.js` : gains des compétences
 - `src/ui/hud.js`, `src/ui/build.js` (menu Construire), `src/ui/menus.js`, `src/style.css` : interface
 - `design/` : icône et écran de lancement (SVG)

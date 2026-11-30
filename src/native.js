@@ -1,4 +1,4 @@
-// Pont iPhone : vibrations, sauvegarde durable, cycle de vie. Sans effet (ou équivalent web) dans un navigateur.
+// Pont iPhone (Capacitor ou Expo) : vibrations, sauvegarde durable, cycle de vie. Sans effet (ou équivalent web) dans un navigateur.
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
@@ -6,10 +6,16 @@ import { Preferences } from '@capacitor/preferences';
 import { SplashScreen } from '@capacitor/splash-screen';
 
 export const native = Capacitor.isNativePlatform();
+/** données posées par l'application Expo (expo-app/App.js) : { saves, transfer } */
+const host = window.__expo || null;
+export const expo = !!host && !!window.ReactNativeWebView;
+const post = (t, o) => { try { window.ReactNativeWebView.postMessage(JSON.stringify({ t, ...o })); } catch { /* application fermée */ } };
 const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-export const standalone = native || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-export const canVibrate = native || (navigator.maxTouchPoints > 0 && 'vibrate' in navigator);
+export const standalone = native || expo || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+/** téléphone ou tablette : rendu allégé */
+export const mobile = window.matchMedia('(pointer: coarse)').matches || isIOS;
+export const canVibrate = native || expo || (navigator.maxTouchPoints > 0 && 'vibrate' in navigator);
 
 // ───────── vibrations (branchées sur les bruitages) ─────────
 const FEEL = {
@@ -33,7 +39,8 @@ export function haptic(name) {
   if (native) {
     const p = IMPACT[k] ? Haptics.impact({ style: IMPACT[k] }) : Haptics.notification({ type: NOTIF[k] });
     p.catch(() => {});
-  } else if (canVibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(PULSE[k]);
+  } else if (expo) post('haptic', { k });
+  else if (canVibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(PULSE[k]);
 }
 
 // ───────── sauvegarde ─────────
@@ -43,6 +50,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** À appeler avant de créer la partie : récupère le double natif s'il est plus récent. */
 export async function restoreSave(key) {
+  if (expo) {
+    const v = host.saves?.[key];
+    try { if (v && stamp(v) > stamp(localStorage.getItem(key))) localStorage.setItem(key, v); } catch { /* stockage indisponible */ }
+    return;
+  }
   if (!native) return;
   try {
     const r = await Promise.race([Preferences.get({ key }), wait(1500)]);
@@ -52,11 +64,13 @@ export async function restoreSave(key) {
 
 export function storeSave(key, json) {
   try { localStorage.setItem(key, json); } catch { /* stockage indisponible */ }
+  if (expo) post('set', { key, json });
   if (native) Preferences.set({ key, value: json }).catch(() => {});
 }
 
 export async function clearSave(key) {
   try { localStorage.removeItem(key); } catch { /* rien */ }
+  if (expo) post('del', { key });
   if (native) await Promise.race([Preferences.remove({ key }).catch(() => {}), wait(1500)]);
 }
 
@@ -69,6 +83,7 @@ export function onLifecycle({ leave, back }) {
   document.addEventListener('visibilitychange', () => (document.hidden ? out() : inn()));
   window.addEventListener('pagehide', out);
   window.addEventListener('pageshow', inn);
+  if (expo) host.onState = (s) => (s === 'active' ? inn() : s === 'background' && out());
   if (native) {
     App.addListener('pause', out);
     App.addListener('resume', inn);
@@ -77,11 +92,26 @@ export function onLifecycle({ leave, back }) {
 
 export function hideSplash() {
   if (native) SplashScreen.hide().catch(() => {});
+  if (expo) post('ready');
 }
+
+/** relance le jeu ; dans Expo la page n'a pas d'adresse, c'est l'application qui la recharge */
+export function reload(clean = false) {
+  if (expo) post('reload');
+  else if (clean) location.replace(location.pathname);
+  else location.reload();
+}
+
+/** partie déposée par le Mac, proposée par l'application Expo (ou null) */
+export const hostTransfer = () => (expo && host.transfer) || null;
+export const transferSeen = () => { if (expo) { post('seen', { code: host.transfer }); host.transfer = null; } };
+
+/** bouton retour d'Android : fn rend vrai si elle a fermé quelque chose */
+export function onBack(fn) { if (expo) host.onBack = () => { if (!fn()) post('exit'); }; }
 
 /** Hors ligne pour la version installée depuis Safari (https uniquement). */
 export function registerOffline() {
-  if (native || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  if (native || expo || !import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 

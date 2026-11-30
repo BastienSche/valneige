@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "iphone": "node scripts/iphone.mjs",
+    "expo": "node scripts/expo.mjs",
     "ios:sync": "vite build && cap sync ios",
     "ios": "vite build && cap sync ios && cap open ios"
   },

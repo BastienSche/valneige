@@ -1,0 +1,80 @@
+# Ouvre le jeu dans Expo Go sur un iPhone simulé et garde des captures. Lancement manuel.
+name: Expo Go
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  expo:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            expo-app/package-lock.json
+
+      - name: Compiler le jeu
+        run: |
+          npm ci
+          node scripts/expo.mjs --build
+          cd expo-app && npm ci
+          npx --yes expo-doctor || true
+          npx expo export --platform ios --output-dir /tmp/export
+
+      - name: Démarrer l'iPhone simulé
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(r,x) for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')]
+          c.sort(key=lambda t:(t[0],'Pro' in t[1]['name'] and 'Max' not in t[1]['name']))
+          print(c[-1][1]['udid']); print(c[-1][1]['name'],c[-1][0],file=sys.stderr)")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          open -a Simulator --args -CurrentDeviceUDID "$UDID" || true
+
+      - name: Installer Expo Go
+        run: |
+          URL=$(curl -s https://api.expo.dev/v2/versions/latest | python3 -c "import json,sys; print(json.load(sys.stdin)['data']['sdkVersions']['58.0.0']['iosClientUrl'])")
+          mkdir -p /tmp/go/ExpoGo.app && curl -sL "$URL" | tar xz -C /tmp/go/ExpoGo.app
+          ls /tmp/go/ExpoGo.app | head -5
+          xcrun simctl install "$UDID" /tmp/go/ExpoGo.app
+          xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->exp" host.exp.Exponent
+          xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->exps" host.exp.Exponent
+
+      - name: Ouvrir le jeu et capturer
+        run: |
+          mkdir -p shots
+          (cd expo-app && CI=1 npx expo start --go --no-dev --minify --localhost > ../expo.log 2>&1 &)
+          for i in $(seq 60); do curl -s -o /dev/null http://localhost:8081/status && break; sleep 2; done
+          curl -s -H 'expo-platform: ios' http://localhost:8081/ | head -c 300; echo
+          URL=$(curl -s -H 'expo-platform: ios' http://localhost:8081/ | python3 -c "import json,sys; print(json.load(sys.stdin)['launchAsset']['url'])")
+          curl -s --max-time 300 -o /dev/null -w 'paquet %{http_code} %{size_download} octets\n' "$URL"
+          xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
+          for t in 20 40 75 120 170; do
+            while [ $SECONDS -lt $t ]; do sleep 1; done
+            xcrun simctl io "$UDID" screenshot "shots/$t.png" > /dev/null 2>&1 || true
+          done
+          xcrun simctl terminate "$UDID" host.exp.Exponent || true
+          sleep 3
+          xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
+          sleep 50
+          xcrun simctl io "$UDID" screenshot shots/relance.png || true
+          tail -30 expo.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-expo
+          path: |
+            shots
+            expo.log

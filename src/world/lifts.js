@@ -247,6 +247,7 @@ export class Lift {
   }
 
   _disposeGroup() {
+    this.onChange?.();
     this.pickables.delete(this.group);
     while (this.group.children.length) {
       const c = this.group.children[0];
@@ -343,6 +344,7 @@ export class Lift {
     let wheel = null;
     if (this.type !== 'telepherique') {
       wheel = wheelB.build();
+      wheel.userData.live = true;
       wheel.position.y = h + 0.1;
     }
 
@@ -520,7 +522,7 @@ export class Lift {
     });
     const ck = clamp((a - 0.68) / 0.25, 0, 1);
     for (const m of this.cables) m.geometry.setDrawRange(0, done ? Infinity : Math.floor((m.geometry.attributes.position.count / 3) * ck) * 3);
-    if (done) this._mergeTowers();
+    if (done) { this._mergeTowers(); this.onChange?.(); }
     const show = a > 0.92;
     if (this.inst) this.inst.visible = show;
     if (this.poles) this.poles.visible = this.bars.visible = show;

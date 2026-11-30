@@ -6,3 +6,8 @@ build
 Payload
 *.ipa
 ma-partie*.txt
+
+expo-app/game.js
+expo-app/game.html
+expo-app/.expo
+expo-app/dist

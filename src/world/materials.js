@@ -40,9 +40,9 @@ export const MAT = {
 };
 
 const signMats = [];
+const signCache = new Map();
 
-/** Panneau texte (texture canvas), s'illumine la nuit. */
-export function makeSign(text, { bg = '#5a3720', fg = '#fff4dc', w = 6, h = 1.4, font = 'bold', border = '#f2c230', emoji = '' } = {}) {
+function signMaterial({ text, bg, fg, w, h, font, border, emoji }) {
   const cw = 512;
   const ch = Math.round((cw * h) / w);
   const c = document.createElement('canvas');
@@ -77,6 +77,17 @@ export function makeSign(text, { bg = '#5a3720', fg = '#fff4dc', w = 6, h = 1.4,
   tex.anisotropy = 4;
   const mat = new THREE.MeshStandardMaterial({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.15, roughness: 0.7 });
   signMats.push(mat);
+  return mat;
+}
+
+/** Panneau texte (texture canvas, partagée entre panneaux identiques), s'illumine la nuit. */
+export function makeSign(text, { bg = '#5a3720', fg = '#fff4dc', w = 6, h = 1.4, font = 'bold', border = '#f2c230', emoji = '' } = {}) {
+  const key = [text, bg, fg, w, h, font, border, emoji].join('|');
+  let mat = signCache.get(key);
+  if (!mat) {
+    mat = signMaterial({ text, bg, fg, w, h, font, border, emoji });
+    signCache.set(key, mat);
+  }
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
   const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, h + 0.12, 0.12), MAT.woodDark);
   back.position.z = -0.07;

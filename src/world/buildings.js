@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Builder, ColorBuilder } from './builder.js';
 import { MAT, makeSign } from './materials.js';
-import { BUILDINGS, FOOT, lv } from '../config.js';
+import { BUILDINGS, lv } from '../config.js';
 import { mulberry32 } from '../util.js';
 
 const PI = Math.PI;
@@ -367,20 +367,22 @@ const MODELS = {
       b.box(0.8, 0.3, 2.6, MAT.dark, x, 0.2, z - 0.2);
     }
     if (level >= 4) {
-      const hx = 0, hz = -D / 2 - 8;
-      b.cyl(5.5, 5.5, 0.2, 16, MAT.concrete, hx, 0.1, hz);
-      b.box(0.6, 0.06, 3.4, MAT.yellow, hx - 1.2, 0.24, hz);
-      b.box(0.6, 0.06, 3.4, MAT.yellow, hx + 1.2, 0.24, hz);
-      b.box(2.4, 0.06, 0.6, MAT.yellow, hx, 0.24, hz);
+      // héliport sur le toit : rien ne dépasse chez les voisins
+      const hx = 0, hz = -1, hy = c.top + 3.6;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.4, hy, 0.4, MAT.dark, hx + sx * 3.6, hy / 2, hz + sz * 3.2);
+      b.cyl(5.2, 5.2, 0.3, 16, MAT.concrete, hx, hy + 0.05, hz);
+      b.box(0.6, 0.06, 3.4, MAT.yellow, hx - 1.2, hy + 0.24, hz);
+      b.box(0.6, 0.06, 3.4, MAT.yellow, hx + 1.2, hy + 0.24, hz);
+      b.box(2.4, 0.06, 0.6, MAT.yellow, hx, hy + 0.24, hz);
       if (level >= 5) {
-        b.sphere(1.6, MAT.red, hx, 1.8, hz, 1, 0.85, 1.4);
-        b.box(0.4, 0.4, 4, MAT.red, hx, 2.0, hz - 3.4);
-        b.box(0.1, 1.4, 0.8, MAT.red, hx, 2.6, hz - 5.2);
-        b.box(0.12, 0.08, 9, MAT.dark, hx, 3.3, hz, 0.6);
-        b.box(0.12, 0.08, 9, MAT.dark, hx, 3.3, hz, -0.97);
-        b.box(0.1, 0.1, 3.2, MAT.dark, hx + 0.9, 0.3, hz);
-        b.box(0.1, 0.1, 3.2, MAT.dark, hx - 0.9, 0.3, hz);
-        b.sphere(0.9, MAT.glass, hx, 2.0, hz + 1.2, 1, 0.8, 0.8);
+        b.sphere(1.6, MAT.red, hx, hy + 1.8, hz, 1, 0.85, 1.4);
+        b.box(0.4, 0.4, 4, MAT.red, hx, hy + 2.0, hz - 3.4);
+        b.box(0.1, 1.4, 0.8, MAT.red, hx, hy + 2.6, hz - 5.2);
+        b.box(0.12, 0.08, 9, MAT.dark, hx, hy + 3.3, hz, 0.6);
+        b.box(0.12, 0.08, 9, MAT.dark, hx, hy + 3.3, hz, -0.97);
+        b.box(0.1, 0.1, 3.2, MAT.dark, hx + 0.9, hy + 0.3, hz);
+        b.box(0.1, 0.1, 3.2, MAT.dark, hx - 0.9, hy + 0.3, hz);
+        b.sphere(0.9, MAT.glass, hx, hy + 2.0, hz + 1.2, 1, 0.8, 0.8);
       }
     }
     return { b, door: [0, D / 2 + 1.4], slots: [], queue: null, chimney: [] };
@@ -486,7 +488,7 @@ const MODELS = {
 
   parking(level) {
     const b = new Builder();
-    const W = [28, 34, 40, 46, 52][level - 1];
+    const W = [28, 30, 32, 34, 36][level - 1];
     const D = 24;
     b.block(W, 0.12, D, MAT.asphalt, 0, 0, 0);
     // bordures de neige
@@ -785,7 +787,7 @@ export function buildModel(type, level, variant = 0) {
 /** Piquets « À vendre » pour une parcelle libre. */
 export function buildPlotMarker(type) {
   type = BUILDINGS[type]?.model || type;
-  const size = FOOT[type] || { billetterie: [8, 6], bar: [12, 12], toilettes: [7, 6], location: [11, 8], restaurant: [16, 15], ecole: [11, 9], secours: [9, 7], chalet: [9, 8], hotel: [26, 13], spa: [13, 14], parking: [28, 24], restoAlt: [16, 15], igloo: [9, 9] }[type] || [10, 8];
+  const size = { billetterie: [8, 6], bar: [12, 12], toilettes: [7, 6], location: [11, 8], restaurant: [16, 15], ecole: [11, 9], secours: [9, 7], chalet: [9, 8], hotel: [26, 13], spa: [13, 14], parking: [28, 24], restoAlt: [16, 15], igloo: [9, 9] }[type] || [10, 8];
   const [w, d] = size;
   const cb = new ColorBuilder();
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {

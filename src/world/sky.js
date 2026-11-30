@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../util.js';
 import { THEME } from '../config.js';
+import { mobile } from '../native.js';
 
 // Couleurs clés selon l'heure (h décimale)
 const KEYS = [
@@ -106,7 +107,8 @@ export class Sky {
 
     this.sun = new THREE.DirectionalLight('#ffffff', 2.5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    const size = mobile ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(size, size);
     const sc = this.sun.shadow.camera;
     sc.left = -120; sc.right = 120; sc.top = 120; sc.bottom = -120; sc.near = 10; sc.far = 900;
     this.sun.shadow.bias = -0.0006;
