@@ -1,0 +1,114 @@
+# Essai automatique du jeu sur un iPhone et un Android simulés : touche tous les écrans, skie, mesure et photographie. Lancement manuel.
+name: Téléphones
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Compiler le jeu avec l'essai
+        run: |
+          npm ci
+          npx vite build
+          cp scripts/essai.js dist/ && sed -i 's#</body>#<script src="./essai.js"></script></body>#' dist/index.html
+          (npx vite preview --port 4173 --strictPort > preview.log 2>&1 &)
+      - name: Démarrer l'Android
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          yes | sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 || tail -5 sdk.log
+          echo no | avdmanager create avd -n tel -k "system-images;android-34;google_apis;x86_64" -d pixel_6 --force
+          (emulator -avd tel -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 4096 -cores 4 > emu.log 2>&1 &)
+          adb wait-for-device
+          for i in $(seq 150); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+          adb shell getprop ro.build.version.release
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 1
+      - name: Jouer dans Chrome
+        run: |
+          adb reverse tcp:4173 tcp:4173
+          adb shell "echo 'chrome --disable-fre --no-first-run --no-default-browser-check --ignore-gpu-blocklist' > /data/local/tmp/chrome-command-line"
+          adb shell am set-debug-app --persistent com.android.chrome || true
+          adb shell pm list packages | grep -i chrom || true
+          adb shell am start -n com.android.chrome/com.google.android.apps.chrome.Main -d http://localhost:4173/ || adb shell am start -a android.intent.action.VIEW -d http://localhost:4173/
+          sleep 20
+          node scripts/essai-android.mjs http://localhost:4173/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
+          path: |
+            shots
+            *.log
+
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Démarrer l'iPhone simulé
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(r,x) for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')]
+          c.sort(key=lambda t:(t[0],'Pro' in t[1]['name'] and 'Max' not in t[1]['name']))
+          print(c[-1][1]['udid']); print(c[-1][1]['name'],c[-1][0],file=sys.stderr)")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" &
+      - name: Compiler l'app avec l'essai
+        run: |
+          npm ci
+          npx vite build
+          cp scripts/essai.js dist/ && sed -i '' 's#</body>#<script src="./essai.js"></script></body>#' dist/index.html
+          npx cap sync ios
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES build 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+      - name: Jouer dans l'app
+        timeout-minutes: 25
+        run: |
+          mkdir -p shots
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/sim/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch --console-pty "$UDID" fr.valneige.station > app.log 2>&1 &
+          vu=0
+          for i in $(seq 1200); do
+            n=$(grep -a -c "CAPTURE" app.log || true)
+            while [ "$vu" -lt "$n" ]; do
+              vu=$((vu+1)); nom=$(grep -a "CAPTURE" app.log | sed -n "${vu}p" | sed 's/.*CAPTURE //' | tr -d '\r' | tr -cd 'a-z0-9-')
+              xcrun simctl io "$UDID" screenshot "shots/$(printf %02d $vu)-$nom.png" > /dev/null 2>&1 || true
+            done
+            grep -a -q "\[essai\] FIN" app.log && break
+            sleep 1
+          done
+          grep -a "essai\]\|taille\]\|rror" app.log | sed 's/.*\[info\] - //' | cut -c1-320
+          grep -a -q "\[essai\] FIN" app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone
+          path: |
+            shots
+            app.log

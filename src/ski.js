@@ -342,7 +342,7 @@ export class SkiRun {
       const k = z.dataset.z;
       z.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        z.setPointerCapture?.(e.pointerId);
+        try { z.setPointerCapture?.(e.pointerId); } catch { /* doigt déjà levé */ }
         z.classList.add('on');
         if (k === 'j') this.jump();
         else this.touch.set(e.pointerId, k);
@@ -362,7 +362,7 @@ export class SkiRun {
   jump() {
     if (this.state !== 'run' || this.crash > 0) return;
     if (!this.air) {
-      this.vy = 5.4;
+      this.vy = Math.max(this.vG, -9) + 6; // par rapport à la pente
       this._takeoff();
       sfx('jump');
     } else if (!this.flipOn && this.airT > 0.08) {
@@ -426,7 +426,10 @@ export class SkiRun {
 
   /** tout ce qu'on peut heurter hors des pistes, rangé par cases de 10 m ; et les zones damées */
   _obstacles() {
-    const W = this.g.world, H = (this.hash = new Map()), put = (x, z, r, k, h) => { const key = Math.floor(x / 10) + ',' + Math.floor(z / 10); let l = H.get(key); if (!l) H.set(key, (l = [])); l.push({ x, z, r, k, h, seen: 0 }); };
+    const W = this.g.world, H = (this.hash = new Map()), P0 = this.slope.path, put = (x, z, r, k, h) => {
+      // rien ne gêne le départ ni l'arrivée
+      if (Math.hypot(x - this.X, z - this.Z) < r + 9 || Math.hypot(x - P0.x[P0.n - 1], z - P0.z[P0.n - 1]) < r + 7) return;
+      const key = Math.floor(x / 10) + ',' + Math.floor(z / 10); let l = H.get(key); if (!l) H.set(key, (l = [])); l.push({ x, z, r, k, h, seen: 0 }); };
     for (const t of W.nature.trees) if (!t.hidden) put(t.x, t.z, 0.42 * t.s + 0.2, 'arbre', 5 * t.s);
     for (const r of W.nature.rocks) if (!r.gone) put(r.x, r.z, 0.75 * r.s, 'rocher', 1.2 * r.s);
     for (const l of Object.values(W.lifts)) {

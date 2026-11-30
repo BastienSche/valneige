@@ -206,7 +206,12 @@ export class HUD {
     g.on('objective', (o) => this.toast(`Objectif atteint : ${o.text} · +${fmtMoney(o.reward)}`, '🎯', 'gold'));
     g.on('report', (r) => this.report(r));
     g.on('built', (kind, id) => { this._refreshPins(); this.closeSheet(); this._focus(kind, id, true); const i = g.info(kind, id); this.rig.shake = 0.8; this.banner(i.name, kind === 'slope' ? 'Nouvelle piste ouverte !' : kind === 'lift' ? 'Nouvelle remontée !' : 'Construction terminée !', i.icon); });
-    g.on('upgraded', (kind, id, L) => { this.toast(`${g.info(kind, id).name} passe niveau ${L}`, '⬆️'); this.rig.shake = 0.45; this.hl?.set(null); if (this.sel) this.select(kind, id, true); });
+    g.on('upgraded', (kind, id, L) => {
+      // amélioré par un ouvrier : ni secousse ni message, et la fiche ouverte ne change pas
+      if (!g.auto) { this.toast(`${g.info(kind, id).name} passe niveau ${L}`, '⬆️'); this.rig.shake = 0.45; this.hl?.set(null); }
+      if (this.sel?.kind === kind && this.sel.id === id) this.select(kind, id, true);
+      else if (!g.auto && this.sel) this.select(kind, id, true);
+    });
     g.on('newday', () => {
       const w = WEATHERS[g.state.weather];
       this.toast(`Jour ${g.state.day} · ${w.label}${g.state.powder ? ' · poudreuse fraîche !' : ''}`, w.icon);

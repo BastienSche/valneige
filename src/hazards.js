@@ -69,13 +69,15 @@ export class Hazards {
     this.hud.banner('AVALANCHE !', s.def.name + ' fermée', '❄️', 'bad');
   }
 
+  /** le joueur n'est occupé à rien : on peut déplacer la caméra */
+  _free() { const H = this.hud; return !H.ski.active && !H.draw.active && !H.place?.active && !H.axe?.active && !H.sheet.classList.contains('open') && !H.modal.classList.contains('open'); }
+
   _start(s, safe) {
     sfx('quake');
     this.hud.rig.quake = 2.6;
     this.slides.push({ s, d: 2, safe, t: 0 });
     const cam = this.hud.rig;
-    if (!this.hud.ski.active && !this.hud.draw.active) {
-      this.hud.closeSheet();
+    if (this._free()) {
       cam.flyTo(s.mid.clone(), Math.max(120, s.length * 0.75), { az: s.mid.x > 0 ? 0.4 : -0.4, polar: 0.98, time: 1 });
     }
   }
@@ -108,7 +110,7 @@ export class Hazards {
     if (top[0]) top[0].shut = 35;
     for (const v of G.sim.list) v.sat += 2.5; // quel spectacle !
     const [x, z] = THEME.lava;
-    if (!this.hud.ski.active && !this.hud.draw.active) this.hud.rig.flyTo(new THREE.Vector3(x, heightAt(x, z), z), 250, { az: 0.2, polar: 1.12, time: 1.4 });
+    if (this._free()) this.hud.rig.flyTo(new THREE.Vector3(x, heightAt(x, z), z), 250, { az: 0.2, polar: 1.12, time: 1.4 });
   }
 
   /** évènement propre au monde */

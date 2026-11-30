@@ -1380,7 +1380,7 @@ export class Game {
     const S = this.state;
     const night = this.isNight;
     if (!this.frozen) S.minutes += dt / (night ? SEC_PER_MIN_NIGHT : SEC_PER_MIN_DAY);
-    if (S.boost > 0) S.boost = Math.max(0, S.boost - dt);
+    if (S.boost > 0) S.boost = Math.max(0, S.boost - rdt); // en temps réel, quelle que soit la vitesse
     if (!S.closed && S.minutes >= T_END) this._endOfDay();
     if (S.minutes >= 1440) { S.minutes -= 1440; this._newDay(); }
     const open = this.liftsOpen;

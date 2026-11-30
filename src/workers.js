@@ -85,7 +85,10 @@ export class Staff {
         const i = G.info(k, id);
         if (i.upCost != null && i.upCost <= S.money * 0.2 && i.upCost < (best?.upCost ?? Infinity)) best = i;
       }
-      if (best && hush(() => G.upgrade(best.kind, best.id))) {
+      G.auto = true;
+      const done = best && hush(() => G.upgrade(best.kind, best.id));
+      G.auto = false;
+      if (done) {
         worked('rosa');
         const e = best.kind === 'plot' ? G.world.plots[best.id] : best.kind === 'lift' ? G.world.lifts[best.id] : G.world.slopes[best.id];
         const p = e?.pos || e?.base || e?.mid;
