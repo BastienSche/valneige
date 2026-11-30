@@ -1,3 +1,4 @@
+import { view } from './native.js';
 import * as THREE from 'three';
 import { pickTerrain } from './world/terrain.js';
 import { clamp } from './util.js';
@@ -57,7 +58,7 @@ export class TouchCam {
   }
 
   _ray(x, y) {
-    this.nd.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    this.nd.set((x / view.w) * 2 - 1, -(y / view.h) * 2 + 1);
     this.ray.setFromCamera(this.nd, this.r.camera);
     return this.ray.ray;
   }

@@ -1,4 +1,5 @@
 // Défrichage : on coupe la forêt parcelle par parcelle pour agrandir le village.
+import { view } from './native.js';
 import * as THREE from 'three';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { ECON, UNLOCK } from './config.js';
@@ -132,7 +133,7 @@ export class ClearTool {
     if (this.hud.land) this.rig.shiftXTo = 0.2;
     this.hud.setHidden(true);
     this.el.style.display = '';
-    this.rig.flyTo(new THREE.Vector3(6, 4, 108), window.innerHeight > window.innerWidth ? 330 : 250, { az: 0.02, polar: 0.5, time: 1 });
+    this.rig.flyTo(new THREE.Vector3(6, 4, 108), view.h > view.w ? 330 : 250, { az: 0.02, polar: 0.5, time: 1 });
     this._ui();
     this._paint();
   }
@@ -201,7 +202,7 @@ export class ClearTool {
   }
 
   _tap(e) {
-    this.ray.setFromCamera(new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1), this.cam);
+    this.ray.setFromCamera(new THREE.Vector2((e.clientX / view.w) * 2 - 1, -(e.clientY / view.h) * 2 + 1), this.cam);
     const p = new THREE.Vector3();
     if (pickTerrain(this.ray.ray, p) <= 0) return;
     const hit = (k) => { const [a, b, c, d] = tileRect(k); return p.x >= a && p.x < c && p.z >= b && p.z < d; };
@@ -263,7 +264,7 @@ export class ClearTool {
       v.copy(k.p).project(this.cam);
       const on = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       k.e.style.display = on ? '' : 'none';
-      if (on) k.e.style.transform = `translate(-50%,-50%) translate(${((v.x * 0.5 + 0.5) * window.innerWidth).toFixed(1)}px,${((-v.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px)`;
+      if (on) k.e.style.transform = `translate(-50%,-50%) translate(${((v.x * 0.5 + 0.5) * view.w).toFixed(1)}px,${((-v.y * 0.5 + 0.5) * view.h).toFixed(1)}px)`;
     }
   }
 }

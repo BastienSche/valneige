@@ -5,7 +5,7 @@ import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
 import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau, testVisible } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
-import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
+import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer, view } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
@@ -206,8 +206,8 @@ export class HUD {
   }
 
   resize() {
-    this.w = window.innerWidth;
-    this.h = window.innerHeight;
+    this.w = view.w;
+    this.h = view.h;
     // taille de l'interface : plus compacte sur téléphone, réglable
     const phone = Math.min(this.w, this.h) <= 500;
     const auto = !phone ? 1 : this.w > this.h ? clamp(this.h / 430, 0.7, 0.9) : clamp(this.h / 850, 0.76, 0.92);

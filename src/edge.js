@@ -1,4 +1,5 @@
 // La carte suit le doigt ou la souris au bord de l'écran pendant qu'on construit ou qu'on trace ; flèches du clavier partout.
+import { view } from './native.js';
 import * as THREE from 'three';
 
 const _f = new THREE.Vector3();
@@ -27,7 +28,7 @@ export class EdgePan {
    * Renvoie la position à viser si la carte a bougé.
    */
   update(dt, tool, finger) {
-    const w = window.innerWidth, h = window.innerHeight, r = this.rig;
+    const w = view.w, h = view.h, r = this.rig;
     let kx = 0, ky = 0, at = null;
     if (finger) {
       const top = h * 0.2, bot = h * 0.6, sd = Math.min(90, w * 0.16);

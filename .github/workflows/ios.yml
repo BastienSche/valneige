@@ -67,11 +67,13 @@ jobs:
           mkdir -p captures
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/sim/Build/Products/Debug-iphonesimulator/App.app
-          xcrun simctl launch "$UDID" fr.valneige.station
+          # journal de l'app (console du jeu comprise)
+          xcrun simctl launch --console-pty "$UDID" fr.valneige.station > app.log 2>&1 &
           for t in 1 2 3 4; do
             sleep 10
             xcrun simctl io "$UDID" screenshot "captures/capture-$t.png"
           done
+          grep -a "taille" app.log || echo "pas de trace de taille"
           # l'app doit toujours tourner
           xcrun simctl spawn "$UDID" launchctl list | grep fr.valneige.station
 

@@ -123,6 +123,15 @@ export function registerOffline() {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+/** Taille réelle de la page, lue sur la scène 3D : WebKit garde parfois des innerWidth/innerHeight d'avant la rotation. */
+export const view = { w: window.innerWidth || 1, h: window.innerHeight || 1 };
+export function measure() {
+  const c = document.getElementById('scene');
+  view.w = c?.clientWidth || window.innerWidth || 1;
+  view.h = c?.clientHeight || window.innerHeight || 1;
+  return view;
+}
+
 /** Clavier iOS : --kb = hauteur recouverte, pour remonter les panneaux du bas. */
 export function watchKeyboard() {
   const vv = window.visualViewport;

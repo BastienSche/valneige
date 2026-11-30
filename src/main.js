@@ -14,7 +14,7 @@ import { Hazards } from './hazards.js';
 import { CameraRig } from './controls.js';
 import { HUD } from './ui/hud.js';
 import { sfx, unlockAudio, setSound, setMusic, setWind, pauseAudio, resumeAudio } from './audio.js';
-import { mobile, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started } from './native.js';
+import { mobile, native, expo, restoreSave, onLifecycle, hideSplash, setHaptics, registerOffline, watchKeyboard, onBack, reload, started, view, measure } from './native.js';
 import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
@@ -63,7 +63,7 @@ function start() {
     resize();
   }
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const { w, h } = measure();
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     if (!ski.active) camera.fov = w < h ? 56 : 44;
@@ -74,6 +74,7 @@ function start() {
     renderer.shadowMap.needsUpdate = true;
   }
   // iOS annonce la nouvelle taille un peu après la rotation
+  new ResizeObserver(() => { const a = view.w, b = view.h; measure(); if (a !== view.w || b !== view.h) resize(); }).observe(renderer.domElement);
   window.addEventListener('resize', () => { resize(); setTimeout(resize, 250); });
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
   applyQuality();
@@ -94,7 +95,7 @@ function start() {
   const ground = new THREE.Vector3();
   let tapGround = null;
   function pickAt(x, y, touch) {
-    nd.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    nd.set((x / view.w) * 2 - 1, -(y / view.h) * 2 + 1);
     ray.setFromCamera(nd, camera);
     const far = pickTerrain(ray.ray, ground);
     tapGround = far > 0 ? ground.clone() : null;
@@ -160,7 +161,7 @@ function start() {
 
   rig.setBounds(world.bounds());
   // vue de départ : survol du sommet vers le village
-  const port = () => window.innerHeight > window.innerWidth;
+  const port = () => view.h > view.w;
   const home = () => new THREE.Vector3(4, 14, port() ? -46 : -14);
   rig.target.set(0, 130, -190);
   camera.position.set(170, 250, 40);
@@ -185,7 +186,7 @@ function start() {
     }
     return undefined;
   };
-  const upright = () => mobile && import.meta.env.PROD && innerHeight > innerWidth * 1.05;
+  const upright = () => mobile && import.meta.env.PROD && view.h > view.w * 1.05;
   function frame(now) {
     // téléphone debout : le jeu attend (écran « Tourne ton téléphone »)
     if (upright()) { last = now; return; }
@@ -242,6 +243,8 @@ function start() {
       frame.fps = fps;
     }
   }
+  measure();
+  if (native || expo) setTimeout(() => console.info('[taille]', view.w, view.h, window.innerWidth, window.innerHeight, matchMedia('(orientation: portrait)').matches ? 'debout' : 'couché', Math.round(frame.fps || 0)), 6000);
   renderer.setAnimationLoop(frame);
   onLifecycle({
     leave() {

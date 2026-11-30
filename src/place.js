@@ -1,3 +1,4 @@
+import { view } from './native.js';
 import * as THREE from 'three';
 import { ECON, BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
@@ -92,7 +93,7 @@ export class PlaceTool {
     this.door = buildModel(type, id ? Math.min(5, this.g.state.plots[id]) : 1, 0).door.map((v) => v * (BUILDINGS[type].scale || 1));
     if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
     this._scene();
-    this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), window.innerHeight > window.innerWidth ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
+    this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), view.h > view.w ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
     this._ui();
     this._move();
   }
@@ -197,7 +198,7 @@ export class PlaceTool {
   }
 
   _to(e) {
-    const nd = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    const nd = new THREE.Vector2((e.clientX / view.w) * 2 - 1, -(e.clientY / view.h) * 2 + 1);
     this.ray.setFromCamera(nd, this.cam);
     const p = new THREE.Vector3();
     if (pickTerrain(this.ray.ray, p) <= 0) return;

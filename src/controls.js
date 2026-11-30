@@ -1,3 +1,4 @@
+import { view } from './native.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { heightAt } from './world/terrain.js';
@@ -133,7 +134,7 @@ export class CameraRig {
       this.shiftX = moving(this.shiftX, this.shiftXTo);
       if (!this.shift && !this.shiftX) cam.clearViewOffset();
       else {
-        const w = window.innerWidth, h = window.innerHeight;
+        const w = view.w, h = view.h;
         cam.setViewOffset(w, h, this.shiftX * w, this.shift * h, w, h);
       }
     }

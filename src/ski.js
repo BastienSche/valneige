@@ -1,3 +1,4 @@
+import { view } from './native.js';
 import * as THREE from 'three';
 import { THEME, SLOPES, DIFF } from './config.js';
 import { Builder } from './world/builder.js';
@@ -621,7 +622,7 @@ export class SkiRun {
 
   _camera(dt) {
     const v = this.p;
-    const port = window.innerHeight > window.innerWidth;
+    const port = view.h > view.w;
     // près de la gare de départ la caméra se rapproche pour ne pas entrer dedans
     const near = smoothstep(5, 24, this.d);
     const back = lerp(4.6, port ? 9 : 8, near), up = lerp(port ? 6.4 : 5.2, port ? 4.9 : 3.9, near);

@@ -1,3 +1,4 @@
+import { view } from './native.js';
 import * as THREE from 'three';
 import { LIFTS, SLOPES, STYLES, DIFF, LIFT_KITS, MASSIFS, UNLOCK, lv, diffOf } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
@@ -63,7 +64,7 @@ export class DrawTool {
     const tops = list.filter((l) => !l.def.massif && l.top.z > -330);
     if (area || tops.length < 2) { this._viewArea(area); return; }
     const b = new THREE.Box3().setFromPoints(tops.map((l) => l.top)).expandByPoint(new THREE.Vector3(0, 0, 30)), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
-    const a = window.innerWidth / window.innerHeight;
+    const a = view.w / view.h;
     this._view(c, clamp(Math.max((s.x + 130) / Math.min(0.85, a * 0.5), s.z + s.y * 0.6 + 170), 330, 560));
   }
 
@@ -235,7 +236,7 @@ export class DrawTool {
   _slopeTap(e) {
     if (this.finished) return;
     const v = new THREE.Vector3();
-    const near = (p, px) => { v.copy(p).project(this.cam); return v.z < 1 && Math.hypot((v.x * 0.5 + 0.5) * window.innerWidth - e.clientX, (-v.y * 0.5 + 0.5) * window.innerHeight - e.clientY) < px; };
+    const near = (p, px) => { v.copy(p).project(this.cam); return v.z < 1 && Math.hypot((v.x * 0.5 + 0.5) * view.w - e.clientX, (-v.y * 0.5 + 0.5) * view.h - e.clientY) < px; };
     if (!this.lift) {
       const r = this.rings.find((x) => near(x.p, 46) || near(x.m.position, 46));
       if (!r) { this._hint('Choisis un sommet ⛳ : sur la carte ou dans la liste', true); return; }
@@ -316,7 +317,7 @@ export class DrawTool {
   /** la caméra suit le bout du tracé */
   _follow() {
     const l = this.pts[this.pts.length - 1];
-    this._view(new THREE.Vector3(l.x, l.y * 0.85, Math.min(30, l.z + 45)), clamp(this.rig.distance / (window.innerHeight > window.innerWidth ? 1.15 : 0.85), 190, 330));
+    this._view(new THREE.Vector3(l.x, l.y * 0.85, Math.min(30, l.z + 45)), clamp(this.rig.distance / (view.h > view.w ? 1.15 : 0.85), 190, 330));
   }
   /** vue d'ensemble du tracé terminé */
   _overview() {
@@ -423,7 +424,7 @@ export class DrawTool {
   }
 
   _view(t, d) {
-    const port = window.innerHeight > window.innerWidth;
+    const port = view.h > view.w;
     this.rig.flyTo(t, d * (port ? 1.15 : 0.85), { az: 0.02, polar: 0.62, time: 1.1 });
   }
 
@@ -556,7 +557,7 @@ export class DrawTool {
 
   // ────────── pointeur ──────────
   _pick(e) {
-    const nd = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    const nd = new THREE.Vector2((e.clientX / view.w) * 2 - 1, -(e.clientY / view.h) * 2 + 1);
     this.ray.setFromCamera(nd, this.cam);
     const p = new THREE.Vector3();
     return pickTerrain(this.ray.ray, p) > 0 ? p : null;
@@ -998,8 +999,8 @@ export class DrawTool {
       r.tag.style.display = ok ? '' : 'none';
       if (!ok) continue;
       // l'étiquette reste entière à l'écran, sous la barre du haut
-      const hw = (r.hw ||= r.tag.offsetWidth / 2 || 60) + 10, W = window.innerWidth;
-      r.tag.style.transform = `translate(${clamp((v.x * 0.5 + 0.5) * W, hw, Math.max(hw, W - hw)).toFixed(1)}px, ${Math.max(104, (-v.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
+      const hw = (r.hw ||= r.tag.offsetWidth / 2 || 60) + 10, W = view.w;
+      r.tag.style.transform = `translate(${clamp((v.x * 0.5 + 0.5) * W, hw, Math.max(hw, W - hw)).toFixed(1)}px, ${Math.max(104, (-v.y * 0.5 + 0.5) * view.h).toFixed(1)}px) translate(-50%,-100%)`;
     }
   }
 }

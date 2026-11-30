@@ -1,4 +1,5 @@
 // Menu Construire : catalogue avec quantités, accès direct à ce qu'on possède, améliorations rapides.
+import { view } from '../native.js';
 import { UNLOCK, BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, CATS, DIFF, ECON, lv } from '../config.js';
 import { fmtMoney, fmtShort } from '../util.js';
 import { sfx } from '../audio.js';
@@ -16,7 +17,7 @@ const METHODS = {
     this._nav('build', () => this.openBuild());
     this.sel = null;
     this.bview ||= 'new';
-    this.bcat ||= Math.min(innerWidth, innerHeight) <= 500 ? 'service' : 'all';
+    this.bcat ||= Math.min(view.w, view.h) <= 500 ? 'service' : 'all';
     this._open(`
       <header><span class="ico">🏗️</span><h2>Construire</h2><b class="pill num" data-money></b><button class="close" aria-label="Fermer">✕</button></header>
       <div class="tabs four">${[['village', '🏘️', 'Village'], ['lift', '🚠', 'Remontées'], ['slope', '⛷️', 'Pistes'], ['massif', '🏔️', 'Agrandir']].map(([k, ic, t]) => `<button data-t="${k}"><i>${ic}</i>${t}<em class="num"></em></button>`).join('')}</div>
