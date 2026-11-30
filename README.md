@@ -56,7 +56,8 @@ Sans Xcode : `gh workflow run ios.yml`, puis `gh run download` récupère l'app 
 - `src/sim/` : visiteurs et files d'attente
 - `src/world/` : terrain (massifs qui poussent), nature, remontées, pistes, bâtiments, ciel, effets, `router.js` (descentes automatiques)
 - `src/draw.js` : tracé des pistes et remontées (zones de pose vertes) ; `src/place.js` : placement des bâtiments ; `src/clear.js` : défrichage de la forêt, parcelle par parcelle
-- `src/world/ways.js` : chemins automatiques de chaque établissement à la rue, suivis par les visiteurs
+- `src/world/ways.js` : routes automatiques de chaque établissement à la rue, suivies par les visiteurs ; `src/edge.js` : la carte suit le doigt ou la souris au bord de l'écran
+- Déblocages par niveau : `UNLOCK` dans `src/config.js` ; sol des bâtiments et pistes taillées : `src/world/terrain.js`
 - `src/ski.js` : mode « je skie » ; `src/hazards.js` : avalanches et volcan ; `src/extras.js` : cadeaux, Yéti
 - `src/touch.js` : gestes de la caméra (glisser, pincer, tourner, incliner) ; `src/world/batch.js` : fusion des objets fixes pour alléger le rendu
 - `src/native.js` : iPhone, Capacitor ou Expo (vibrations, sauvegarde durable, pause) ; `src/audio.js` : sons et musique

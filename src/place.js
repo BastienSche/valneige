@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
 import { GroundPath, ribbonGeometry } from './world/paths.js';
+import { ROAD_W } from './world/ways.js';
 import { tilesFor, tileRect, freeTiles, clearQuote } from './clear.js';
 import { buildModel } from './world/buildings.js';
 import { fmtMoney, clamp } from './util.js';
@@ -12,27 +13,26 @@ const HOLO = new THREE.MeshBasicMaterial({ color: '#39c6ff', transparent: true, 
 const WAY = new THREE.MeshBasicMaterial({ color: '#ffe27a', transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false });
 
 const OUT = 'Hors de la ville';
+const within = (R, x, z) => { for (const r of R) if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return true; return false; };
 /** raison du refus, ou null si l'emplacement convient */
 export function placeError(game, type, x, z, rot, ignore = null, anywhere = false) {
   const F = footBox(type, rot);
   const x0 = x + F[0], x1 = x + F[1], z0 = z + F[2], z1 = z + F[3];
   const deco = BUILDINGS[type].kind === 'deco';
-  const inside = (px, pz) => game.townRects().some(([a, b, c, e]) => px >= a && px <= c && pz >= b && pz <= e);
-  if (!anywhere) for (let p = 0; p <= 4; p++) for (let q = 0; q <= 4; q++) if (!inside(x0 + ((x1 - x0) * p) / 4, z0 + ((z1 - z0) * q) / 4)) return OUT;
+  const { rects, boxes } = game.town();
+  if (!anywhere) for (let p = 0; p <= 4; p++) for (let q = 0; q <= 4; q++) if (!within(rects, x0 + ((x1 - x0) * p) / 4, z0 + ((z1 - z0) * q) / 4)) return OUT;
   const hit = (a, b, c, e) => x0 < c && x1 > a && z0 < e && z1 > b;
   const pad = deco ? 0.3 : 1;
   if (hit(-170, STREET_Z - 5.6 - pad, 460, STREET_Z + 5.6 + pad)) return 'Sur la rue';
-  // les rues des quartiers sont réservées, même avant leur achat
-  for (const id in DISTRICTS) for (const s of DISTRICTS[id].streets) if (hit(s[0] - 4, s[1] - 4, s[2] + 4, s[3] + 4)) return game.state.districts[id] ? 'Sur la rue' : 'Réservé à une future rue';
+  for (const id in DISTRICTS) if (game.state.districts[id]) for (const s of DISTRICTS[id].streets) if (hit(s[0] - 4, s[1] - 4, s[2] + 4, s[3] + 4)) return 'Sur la rue';
   if (!deco) {
-    for (const a of ALLEYS) if (hit(a - 2.2, STREET_Z, a + 2.2, 108)) return 'Laisse passer les piétons';
+    if (Object.keys(game.state.districts).length) for (const a of ALLEYS) if (hit(a - 2.2, STREET_Z, a + 2.2, 108)) return 'Laisse passer les piétons';
     for (const g of GAPS_X) if (z0 < 62 && hit(g - 2.2, 44, g + 2.2, 62)) return 'Passage vers les pistes';
   }
-  for (const p of PLOTS) {
-    if (p.id === ignore || !game.state.plots[p.id] || p.mountain) continue;
-    const B = footBox(p.type, game.world.plots[p.id].rot);
-    const g = deco || BUILDINGS[p.type].kind === 'deco' ? 0.2 : 1.2;
-    if (hit(p.x + B[0] - g, p.z + B[2] - g, p.x + B[1] + g, p.z + B[3] + g)) return 'Trop près d’un bâtiment';
+  for (const b of boxes) {
+    if (b.id === ignore) continue;
+    const g = deco || b.deco ? 0.2 : 1.2;
+    if (hit(b.x0 - g, b.z0 - g, b.x1 + g, b.z1 + g)) return 'Trop près d’un bâtiment';
   }
   return null;
 }
@@ -50,8 +50,8 @@ export class PlaceTool {
     this.el.style.display = 'none';
     document.getElementById('hud').append(this.el);
     this.ptrs = new Set();
-    canvas.addEventListener('pointerdown', (e) => { if (!this.mode) return; this.ptrs.add(e.pointerId); if (this.ptrs.size === 1 && (e.pointerType !== 'mouse' || e.button === 0)) { this.drag = true; this._to(e); } else this.drag = false; });
-    canvas.addEventListener('pointermove', (e) => { if (this.mode && (this.drag || (e.pointerType === 'mouse' && !e.buttons && !this.fixed))) this._to(e); });
+    canvas.addEventListener('pointerdown', (e) => { if (!this.mode) return; this.ptrs.add(e.pointerId); if (this.ptrs.size === 1 && (e.pointerType !== 'mouse' || e.button === 0)) { this.drag = true; this.last = { x: e.clientX, y: e.clientY }; this._to(e); } else this.drag = false; });
+    canvas.addEventListener('pointermove', (e) => { if (this.mode && (this.drag || (e.pointerType === 'mouse' && !e.buttons && !this.fixed))) { this.last = { x: e.clientX, y: e.clientY }; this._to(e); } });
     for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => { if (!this.mode) return; this.ptrs.delete(e.pointerId); if (this.drag) this.fixed = true; this.drag = false; });
   }
 
@@ -74,6 +74,7 @@ export class PlaceTool {
     this.x = e ? e.pos.x : at ? at.x : clamp(Math.round(t.x), -90, 110);
     this.z = e ? e.pos.z : at ? at.z : clamp(Math.round(t.z), 52, 104);
     this.mode = id ? 'move' : 'build';
+    this.turned = !!id; // orientation automatique tant qu'on ne tourne pas soi-même
     this.cost = id ? 0 : info.cost;
     this.hud.setHidden(true);
     this.el.style.display = '';
@@ -87,23 +88,43 @@ export class PlaceTool {
     if (this.hud.land) this.rig.shiftXTo = 0.2;
     this.rig.follow = null;
     if (e?.group) { e.group.visible = false; this.g.world.batch.touch(); }
-    if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
     this.g.world.ways.map(this.g, id);
+    this.door = buildModel(type, id ? Math.min(5, this.g.state.plots[id]) : 1, 0).door;
+    if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
     this._scene();
     this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), window.innerHeight > window.innerWidth ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
     this._ui();
     this._move();
   }
 
+  /** orientation qui rejoint une route au plus court (avec le moins de virages) */
+  _bestRot(x, z, cur = null) {
+    let best = cur ?? 0, bd = Infinity;
+    for (let k = 0; k < 4; k++) {
+      const rot = (k * Math.PI) / 2, c = Math.round(Math.cos(rot)), s = Math.round(Math.sin(rot)), [lx, lz] = this.door || [0, 6];
+      let d = this.g.world.ways.reach(this.type, x + lx * c + lz * s, z - lx * s + lz * c, x, z, rot);
+      if (placeError(this.g, this.type, x, z, rot, this.id)) d += 400;
+      if (rot === cur) d -= 1.5; // évite d'osciller
+      if (d < bd) { bd = d; best = rot; }
+    }
+    return best;
+  }
+
   /** première place libre autour du point regardé */
   _nearest() {
-    const x0 = this.x, z0 = this.z;
-    for (let r = 0; r < 150; r += 3) {
-      for (let k = 0; k < Math.max(1, r); k++) {
-        const a = (k / Math.max(1, r)) * Math.PI * 2;
+    const x0 = this.x, z0 = this.z, { rects, boxes } = this.g.town();
+    for (let r = 0; r < 190; r += 4) {
+      for (let k = 0, n = Math.max(1, r); k < n; k++) {
+        const a = (k / n) * Math.PI * 2;
         const x = Math.round(x0 + Math.cos(a) * r), z = Math.round(z0 + Math.sin(a) * r);
-        const rot = z > STREET_Z && z < 112 ? Math.PI : 0;
-        if (!placeError(this.g, this.type, x, z, rot, this.id)) { this.x = x; this.z = z; this.rot = rot; return; }
+        if (!within(rects, x, z) || boxes.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)) continue;
+        let ok = false;
+        for (let q = 0; q < 4 && !ok; q++) ok = !placeError(this.g, this.type, x, z, (q * Math.PI) / 2, this.id);
+        if (!ok) continue;
+        this.x = x;
+        this.z = z;
+        this.rot = this._bestRot(x, z);
+        return;
       }
     }
   }
@@ -184,6 +205,7 @@ export class PlaceTool {
   }
 
   _move() {
+    if (!this.turned && BUILDINGS[this.type].kind !== 'deco') this.rot = this._bestRot(this.x, this.z, this.rot);
     const y = heightAt(this.x, this.z);
     this.err = placeError(this.g, this.type, this.x, this.z, this.rot, this.id);
     this.ghost.position.set(this.x, y, this.z);
@@ -202,7 +224,7 @@ export class PlaceTool {
       const other = placeError(this.g, this.type, this.x, this.z, this.rot, this.id, true);
       const t = other ? null : tilesFor(this.g, this.x + F[0], this.z + F[2], this.x + F[1], this.z + F[3]);
       if (other) this.err = other;
-      if (t?.length) this.need = { keys: t, ...clearQuote(this.g, t) };
+      if (t?.length && this.g.can('axe')) this.need = { keys: t, ...clearQuote(this.g, t) };
     }
     this._preview();
     this._stat();
@@ -216,7 +238,7 @@ export class PlaceTool {
     const t = this.g.world.ways.trace(this.type, this.x + lx * c + lz * s, this.z - lx * s + lz * c, this.x, this.z, this.rot);
     if (!t?.pts) return;
     const P = t.pts.length < 3 ? [t.pts[0], [(t.pts[0][0] + t.pts[1][0]) / 2, (t.pts[0][1] + t.pts[1][1]) / 2], t.pts[1]] : t.pts;
-    this.way = new THREE.Mesh(ribbonGeometry(new GroundPath(P, 2), 2.2, { across: 1, yOff: 0.5 }), WAY);
+    this.way = new THREE.Mesh(ribbonGeometry(new GroundPath(P, 2), ROAD_W, { across: 1, yOff: 0.5 }), WAY);
     this.way.renderOrder = 15;
     this.group.add(this.way);
   }
@@ -242,7 +264,7 @@ export class PlaceTool {
       <div class="dbot"><div class="dstat"><b>${d.icon} ${d.name}</b><span>💖 +${d.appeal[0]}</span></div>
       <div class="drow"><button class="gbtn blue" data-a="rot" aria-label="Tourner">⟳</button><button class="gbtn green grow num" data-a="ok"></button></div></div>`;
     this.el.querySelector('.dx').addEventListener('click', () => { sfx('click'); this.cancel(); });
-    this.el.querySelector('[data-a=rot]').addEventListener('click', () => { sfx('click'); this.rot = (this.rot + Math.PI / 2) % (Math.PI * 2); this._move(); });
+    this.el.querySelector('[data-a=rot]').addEventListener('click', () => { sfx('click'); this.turned = true; this.rot = (this.rot + Math.PI / 2) % (Math.PI * 2); this._move(); });
     this.el.querySelector('[data-a=ok]').addEventListener('click', () => this.ok());
   }
 
@@ -266,6 +288,10 @@ export class PlaceTool {
     // les décorations s'enchaînent
     if (BUILDINGS[type].kind === 'deco' && this.g.state.money >= this.g.typeInfo(type).cost) this.hud.askAgain?.(type, rot);
   }
+
+  /** doigt ou souris qui tient le bâtiment, pour faire suivre la carte */
+  get finger() { return this.mode && this.drag && this.ptrs.size === 1 ? this.last : null; }
+  onPan(q) { if (this.drag || !this.fixed) this._to({ clientX: q.x, clientY: q.y }); }
 
   update() {
     if (!this.mode) return;

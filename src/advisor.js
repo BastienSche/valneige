@@ -1,11 +1,12 @@
 // Limites par établissement, combos (synergies) et conseils d'achat.
-import { BUILDINGS, LIFTS, SLOPES, MASSIFS, DISTRICTS, DIFF, FUN, T_CLOSE, T_OPEN } from './config.js';
+import { BUILDINGS, LIFTS, SLOPES, MASSIFS, DIFF, FUN, T_CLOSE, T_OPEN } from './config.js';
+import { clearQuote, freeTiles } from './clear.js';
 import { STATIONS, ORDER } from './stations.js';
 import { meta } from './meta.js';
 import { fmtMoney, fmtShort } from './util.js';
 
 // ─────────────── limites ───────────────
-// [au départ, +1 tous les N niveaux de station, +N par quartier, maximum]
+// [au départ, +1 tous les N niveaux de station, +N par tranche de 8 parcelles défrichées (3 tranches), maximum]
 const LIMITS = {
   billetterie: [2, 4, 0, 5], toilettes: [2, 3, 1, 8], location: [1, 4, 0, 4], ecole: [1, 6, 0, 3], secours: [1, 6, 0, 3], parking: [2, 4, 1, 7], garderie: [1, 10, 0, 2], office: [1, 12, 0, 2], clinique: [1, 12, 0, 2],
   bar: [1, 5, 1, 5], creperie: [2, 4, 1, 6], restaurant: [1, 5, 1, 5], gastro: [1, 8, 0, 3],
@@ -18,13 +19,13 @@ export function limitOf(g, type) {
   const L = LIMITS[type];
   if (!L) return { n: 99, max: 99, next: '' };
   const [base, per, dis, max] = L;
-  const lvl = g.state.level, d = Object.keys(g.state.districts).length;
+  const lvl = g.state.level, land = g.land(), d = Math.min(3, Math.floor(land / 8));
   const n = Math.min(max, base + (per ? Math.floor((lvl - 1) / per) : 0) + dis * d);
   let next = '';
   if (n < max) {
     const opt = [];
     if (per) opt.push(`station niveau ${(Math.floor((lvl - 1) / per) + 1) * per + 1}`);
-    if (dis && d < Object.keys(DISTRICTS).length) opt.push('un nouveau quartier');
+    if (dis && d < 3) { const k = (d + 1) * 8 - land; opt.push(`${k} parcelle${k > 1 ? 's' : ''} défrichée${k > 1 ? 's' : ''}`); }
     next = opt.join(' ou ');
   }
   return { n, max, next };
@@ -59,7 +60,7 @@ export const COMBOS = [
   { id: 'secours', icon: '⛑️', name: 'Montagne sûre', cats: ['falls'], pct: 12, tip: 'Les chutes ne gâchent plus la journée.', parts: [b('Secours', '⛑️', ['secours'], [1, 3, 5]), b('Clinique', '🏥', ['clinique'], [1, 3, 5])] },
   { id: 'luxe', icon: '👑', name: 'Vie de palace', cats: ['hebergement', 'restauration'], pct: 8, tip: 'Le grand luxe, de la suite à l’assiette.', parts: [b('Hôtels et palaces', '🏨', ['hotel', 'palace'], [1, 5, 10]), b('Table étoilée', '⭐', ['gastro'], [1, 3, 5]), b('Spa', '♨️', ['spa'])] },
   { id: 'carte', icon: '📸', name: 'Carte postale', cats: ['arrivals'], pct: 3, tip: 'Le village que tout le monde photographie.', parts: [n('deco', 'Décorations', '🎄', [4, 10, 20], (g) => Object.keys(g.state.plots).filter((id) => BUILDINGS[g.world.plots[id].type].kind === 'deco').length), n('monument', 'Monuments', '🗿', [1, 2, 3], (g) => ['dFontaine', 'dArche', 'dKiosque', 'dStatue', 'dTour'].filter((t) => g.idsOf(t).length).length)] },
-  { id: 'ville', icon: '🏘️', name: 'Petite ville', cats: ['hebergement', 'commerce'], pct: 5, tip: 'Des quartiers vivants, des lits partout.', parts: [n('district', 'Quartiers', '🏘️', [1, 2, 3], (g) => Object.keys(g.state.districts).length), b('Hébergements', '🛏️', ['chalet', 'auberge', 'residence', 'hotel', 'palace'], [6, 20, 45])] },
+  { id: 'ville', icon: '🏘️', name: 'Petite ville', cats: ['hebergement', 'commerce'], pct: 5, tip: 'Un village qui grandit, des lits partout.', parts: [n('clear', 'Parcelles défrichées', '🪓', [4, 12, 24], (g) => g.land()), b('Hébergements', '🛏️', ['chalet', 'auberge', 'residence', 'hotel', 'palace'], [6, 20, 45])] },
   { id: 'geants', icon: '🏔️', name: 'Grands espaces', cats: ['appeal'], pct: 4, tip: 'Des massifs entiers à explorer.', parts: [n('massif', 'Massifs', '🏔️', [1, 2, 4], (g) => Object.keys(g.state.massifs).length), n('lift', 'Remontées des massifs', '🚠', [1, 3, 6], (g) => Object.keys(g.state.lifts).filter((id) => LIFTS[id]?.massif || (LIFTS[id]?.from && LIFTS[LIFTS[id].from]?.massif)).length)] },
 ];
 
@@ -127,8 +128,12 @@ export function stepFor(g, p) {
     return { label: '🚠 Installer', cost: 0, act: { t: 'lift' } };
   }
   if (p.kind === 'lift') return { label: '🚠 Installer', cost: 0, act: { t: 'lift' } };
-  if (p.kind === 'district' || p.kind === 'massif') {
-    const k = p.kind === 'district' ? Object.keys(DISTRICTS).map((id) => g.districtInfo(id)).find((i) => !i.own && i.reqOk) : Object.keys(MASSIFS).map((id) => g.massifInfo(id)).find((i) => !i.level && i.reqOk);
+  if (p.kind === 'clear') {
+    const k = [...freeTiles(g)][0];
+    return k ? { label: '🪓 Couper la forêt', cost: clearQuote(g, [k]).cost, act: { t: 'axe' } } : null;
+  }
+  if (p.kind === 'massif') {
+    const k = Object.keys(MASSIFS).map((id) => g.massifInfo(id)).find((i) => !i.level && i.reqOk);
     return k ? { label: `＋ ${k.def.name}`, cost: k.cost, act: { t: p.kind, id: k.id } } : null;
   }
   return null;
@@ -212,7 +217,7 @@ export function advise(g) {
     const [p, o] = steps[0];
     const left = p.need[st] - p.val(g);
     const eur = comboGain(g, c);
-    add({ icon: c.icon, title: o.label.replace(/^[＋⬆️✏️🚠 ]+/u, '') || c.name, why: miss.length === 1 && left === 1 ? `Dernier élément du combo ${c.name} ${'★'.repeat(st + 1)}` : `Combo ${c.name} : ${miss.length} élément${miss.length > 1 ? 's' : ''} à compléter`, gain: `+${c.pct} % ${CAT_LABEL[c.cats[0]]}${eur >= 2 ? ` ≈ +${fmtShort(eur)} / jour` : ''}`, cost: o.cost, act: o.act, key: 'combo:' + c.id, combo: true, score: (miss.length === 1 ? 74 : 60) - Math.min(12, left * 1.5) - st * 3 + c.pct * 0.4 });
+    add({ icon: c.icon, title: o.label.replace(/^[＋⬆️✏️🚠🪓 ]+/u, '') || c.name, why: miss.length === 1 && left === 1 ? `Dernier élément du combo ${c.name} ${'★'.repeat(st + 1)}` : `Combo ${c.name} : ${miss.length} élément${miss.length > 1 ? 's' : ''} à compléter`, gain: `+${c.pct} % ${CAT_LABEL[c.cats[0]]}${eur >= 2 ? ` ≈ +${fmtShort(eur)} / jour` : ''}`, cost: o.cost, act: o.act, key: 'combo:' + c.id, combo: true, score: (miss.length === 1 ? 74 : 60) - Math.min(12, left * 1.5) - st * 3 + c.pct * 0.4 });
   }
 
   // 3. nouveautés et agrandissements
@@ -225,8 +230,8 @@ export function advise(g) {
   for (const id in SLOPES) { const i = g.info('slope', id); if (!i.level && i.reqOk && !i.def.bundled) { add({ icon: i.icon, title: i.name, why: 'Piste prête à ouvrir', gain: `+${DIFF[i.def.diff].appeal} attractivité`, cost: i.cost, act: { t: 'sel', kind: 'slope', id }, key: 'slope', score: 68 }); } }
   const ms = Object.keys(MASSIFS).map((id) => g.massifInfo(id)).find((i) => !i.level && i.reqOk);
   if (ms) add({ icon: ms.icon, title: ms.name, why: 'Agrandis la montagne', gain: `+${ms.def.slopes} pistes · +${ms.def.skiers} skieurs`, cost: ms.cost, act: { t: 'massif', id: ms.id }, key: 'massif', score: S.money > ms.cost * 1.2 ? 88 : 78, goal: true });
-  const ds = Object.keys(DISTRICTS).map((id) => g.districtInfo(id)).find((i) => !i.own && i.reqOk);
-  if (ds) add({ icon: ds.def.icon, title: ds.def.name, why: 'Plus de place et des limites plus hautes', gain: `+${ds.def.appeal} attractivité`, cost: ds.cost, act: { t: 'district', id: ds.id }, key: 'district', score: S.money > ds.cost * 2 ? 81 : 65, goal: true });
+  const near = [...freeTiles(g)].slice(0, 4), nb = Object.keys(S.plots).length;
+  if (near.length && nb > 10 + g.land() * 1.2) { const q = clearQuote(g, near); add({ icon: '🪓', title: 'Couper la forêt', why: 'Plus de place pour bâtir et des limites plus hautes', gain: `${near.length} parcelles · bois +${fmtShort(q.wood)}`, cost: q.cost, act: { t: 'axe' }, key: 'axe', score: S.money > q.cost * 2 ? 81 : 65, goal: true }); }
   const next = ORDER[ORDER.indexOf(g.station) + 1];
   if (next && !meta.owned.includes(next) && (meta.stats[g.station]?.stars || 0) >= 3) add({ icon: STATIONS[next].icon, title: `Partir pour ${STATIONS[next].name}`, why: 'Tu as tes 3 étoiles !', gain: `Montants ×${STATIONS[next].mult}`, cost: STATIONS[next].cost, act: { t: 'map' }, key: 'station', score: 85, goal: true });
   // 4. améliorations qui se remboursent vite
@@ -250,6 +255,9 @@ export function advise(g) {
     o.score -= rep * 9;
     if (!o.ok) o.score = o.score * (o.goal ? 0.62 : 0.5) + Math.min(14, (S.money / o.cost) * 14);
   }
+  // rien que l'on ne puisse pas encore faire
+  const can = (o) => !((o.act.t === 'slope' || o.act.t === 'lift') && !g.can('draw')) && !(o.act.t === 'axe' && !g.can('axe'));
+  for (let k = out.length - 1; k >= 0; k--) if (!can(out[k])) out.splice(k, 1);
   out.sort((a, c) => c.score - a.score);
   const seen = new Set(), pick = [];
   let combos = 0, poor = 0;

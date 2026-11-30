@@ -11,7 +11,7 @@ import { installMenus } from './menus.js';
 import { installBuild } from './build.js';
 import { advise, CAT_LABEL } from '../advisor.js';
 import { questDef } from '../progress.js';
-import { ECON, DISTRICTS } from '../config.js';
+import { ECON, UNLOCK } from '../config.js';
 
 const el = (cls, html = '', tag = 'div') => {
   const e = document.createElement(tag);
@@ -115,6 +115,7 @@ export class HUD {
     on('h-rating', () => this.openStats());
     on('h-vis', () => this.openStats());
     this.root.querySelectorAll('.speed button').forEach((b) => b.addEventListener('click', () => {
+      if (+b.dataset.s === 4 && !this.g.can('speed4')) { sfx('error'); this.toast(`Vitesse ×4 au niveau ${UNLOCK.tool.speed4}`, '🔒', 'bad'); return; }
       sfx('click');
       this.g.state.speed = +b.dataset.s;
       this._speedUI();
@@ -122,8 +123,21 @@ export class HUD {
     this._speedUI();
   }
 
+  /** nouveautés débloquées par le niveau, quand le joueur n'est pas occupé */
+  _showNews() {
+    if (this.modal.classList.contains('open') || this.ski?.active || this.draw?.active || this.place?.active || this.axe?.active || this.sheet.classList.contains('open')) { this._newsT = 0.6; return; }
+    const n = Math.max(...this.news), list = this.news.flatMap((k) => this.g.unlocksAt(k));
+    this.news = [];
+    if (!list.length) return;
+    this._modal(`<h2>⭐ Niveau ${n}</h2><p class="sub">Nouveau dans ta station</p><div class="unl">${list.map(([ic, t]) => `<div><i>${ic}</i><b>${esc(t)}</b></div>`).join('')}</div><button class="big ok">Super !</button>`);
+    sfx('level');
+  }
+
   _speedUI() {
-    this.root.querySelectorAll('.speed button').forEach((b) => b.classList.toggle('on', +b.dataset.s === this.g.state.speed));
+    this.root.querySelectorAll('.speed button').forEach((b) => {
+      b.classList.toggle('on', +b.dataset.s === this.g.state.speed);
+      if (b.dataset.s === '4') { const ok = this.g.can('speed4'); b.classList.toggle('lock', !ok); b.textContent = ok ? '×4' : '🔒'; }
+    });
   }
 
   _events() {
@@ -146,15 +160,9 @@ export class HUD {
       this.extras?.fireworks(4);
     });
     g.on('sold', (name, gain) => { this.banner('+' + fmtMoney(gain), name + ' vendu', '💸', 'gold'); this._refreshPins(); });
-    g.on('district', (id) => {
-      const D = DISTRICTS[id];
-      this.closeSheet();
-      this.rig.flyTo(new THREE.Vector3(D.view[0], 4, D.view[1]), this.h > this.w ? 200 : 150, { az: 0.2, polar: 0.95, time: 1.4 });
-      this.banner(D.name, 'La ville s’agrandit !', D.icon, 'gold');
-      this.extras?.fireworks(8);
-    });
+    g.on('cleared', (q) => this.banner(`${q.trees} arbre${q.trees > 1 ? 's' : ''} coupé${q.trees > 1 ? 's' : ''}`, `${q.n} parcelle${q.n > 1 ? 's' : ''} à bâtir · bois +${fmtShort(q.wood)}`, '🪓', 'gold'));
     g.on('quest', (q, r) => this.toast(`Défi réussi : ${questDef(q.id).txt(q.n, fmtMoney)} · +${fmtMoney(r)}`, '🏅', 'gold'));
-    g.on('levelup', (n, rank, gift) => { this._lvlBadge(); this.banner(`NIVEAU ${n}`, `${rank} · +${fmtMoney(gift)}`, '⭐', 'gold'); this.extras?.fireworks(10); this._flash(); });
+    g.on('levelup', (n, rank, gift, up) => { (this.news ||= []).push(...Array.from({ length: up }, (_, k) => n - up + 1 + k)); this._newsT = 2.4; this._speedUI(); this._lvlBadge(); this.banner(`NIVEAU ${n}`, `${rank} · +${fmtMoney(gift)}`, '⭐', 'gold'); this.extras?.fireworks(10); this._flash(); });
     g.on('created', (kind, id) => this._addPin(kind, id));
     g.on('massif', (id) => {
       const M = MASSIFS[id];
@@ -349,7 +357,7 @@ export class HUD {
     else if (h.kind === 'decor') html = '<b>👀 Curiosité</b><span>Touche pour en savoir plus</span>';
     else {
       const i = g.info(h.kind, h.id);
-      html = `<b>${i.icon} ${esc(i.name)}</b><span>${i.level ? `Niveau ${i.level}${i.upCost != null ? ` · améliorer ${fmtMoney(i.upCost)}` : ' · max'}` : i.reqOk ? `À construire · ${fmtMoney(i.cost)}` : `🔒 ${esc(LIFTS[i.req.lift].name)}`}</span>`;
+      html = `<b>${i.icon} ${esc(i.name)}</b><span>${i.level ? `Niveau ${i.level}${i.upCost != null ? ` · améliorer ${fmtMoney(i.upCost)}` : ' · max'}` : i.reqOk ? `À construire · ${fmtMoney(i.cost)}` : `🔒 ${esc(i.need)}`}</span>`;
     }
     this.tip.innerHTML = html;
   }
@@ -624,6 +632,7 @@ export class HUD {
     this._applyHighlight();
     this._flushMoney(dt);
     this._updateBubbles(dt);
+    if (this.news?.length && (this._newsT -= dt) < 0) this._showNews();
     this.t += dt;
     if (this.t < 0.16) return;
     this.t = 0;
@@ -828,8 +837,9 @@ export class HUD {
     const body = this.sheet.querySelector('.body');
     body.innerHTML = '';
     const left = allTiles().filter((k) => !g.state.clear[k]).length, n = Object.keys(g.state.clear).length;
-    const ax = el('card hero axe', '', 'button');
-    ax.innerHTML = `<span class="ico">🪓</span><span class="txt"><b>Couper la forêt</b><p>Choisis des parcelles au sol : les arbres tombent, le bois est vendu et tu peux y bâtir.</p><span class="tags num"><span class="tag">${n} parcelle${n > 1 ? 's' : ''} à toi</span>${left ? '' : '<span class="tag">Tout est défriché</span>'}</span></span><span class="price">GO</span>`;
+    const axOk = g.can('axe');
+    const ax = el('card hero axe' + (axOk ? '' : ' locked'), '', 'button');
+    ax.innerHTML = `<span class="ico">🪓</span><span class="txt"><b>Couper la forêt</b><p>Choisis des parcelles au sol : les arbres tombent, le bois est vendu et tu peux y bâtir.</p><span class="tags num"><span class="tag">${n} parcelle${n > 1 ? 's' : ''} à toi</span>${left ? '' : '<span class="tag">Tout est défriché</span>'}</span></span><span class="price${axOk ? '' : ' no'}">${axOk ? 'GO' : `🔒 Niv. ${UNLOCK.tool.axe}`}</span>`;
     ax.addEventListener('click', () => { sfx('click'); this.axe.start(); });
     body.append(ax);
     body.insertAdjacentHTML('beforeend', '<div class="sec">🏔️ La montagne</div>');
@@ -842,7 +852,6 @@ export class HUD {
       c.addEventListener('click', () => { sfx('click'); this.selectMassif(id); });
       body.append(c);
     }
-    this._fillDistricts(body);
     this.live = null;
   }
 

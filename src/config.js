@@ -214,6 +214,21 @@ Object.assign(BUILDINGS, {
 export const CATS = { service: '🎟️ Services', food: '🍽️ Restauration', lodging: '🛏️ Hébergement', fun: '🎳 Loisirs et commerces', deco: '✨ Décoration' };
 for (const [k, c] of Object.entries({ billetterie: 'service', toilettes: 'service', location: 'service', ecole: 'service', secours: 'service', parking: 'service', bar: 'food', restaurant: 'food', chalet: 'lodging', hotel: 'lodging', spa: 'fun' })) BUILDINGS[k].cat = c;
 
+// niveau de station qui débloque chaque chose (1 : dès le début)
+export const UNLOCK = {
+  plot: {
+    ecole: 2, chalet: 2, dSapin: 2, secours: 3, creperie: 3, auberge: 4, restaurant: 4, boutique: 5, garderie: 5, restoAlt: 5, dFontaine: 5, office: 6, residence: 6, spa: 6, igloo: 6,
+    hotel: 7, patinoire: 7, dArche: 7, cinema: 8, gastro: 8, dKiosque: 8, clinique: 9, club: 10, dStatue: 10, palace: 11, dTour: 14,
+  },
+  lift: { teleski: 1, telesiege: 2, telecabine: 5, telepherique: 8 }, // remontées prévues, par type
+  slope: { green: 1, blue: 2, red: 3, park: 4, black: 6, extreme: 9 }, // pistes prévues, par difficulté
+  massif: { epaules: 5, geant: 8, glacier: 12, dragon: 16 },
+  kit: { teleski: 2, telesiege: 4, telecabine: 7 }, // remontées que l'on installe soi-même
+  style: { slalom: 4, moguls: 5, park: 6, night: 7 }, // styles de pistes tracées
+  tool: { draw: 2, axe: 3, speed4: 3 },
+};
+export const UNLOCK_TOOL = { draw: ['✏️', 'Tracer ses pistes et remontées'], axe: ['🪓', 'Couper la forêt'], speed4: ['⏩', 'Vitesse ×4'] };
+
 // emprise au sol à la taille maximale [x0, x1, z0, z1] (entrée vers +z) : un bâtiment qui s'améliore ne déborde jamais sur ses voisins
 export const FOOT = {
   billetterie: [-9, 9, -5, 9], bar: [-10, 8, -5.5, 11.2], toilettes: [-6.5, 7, -3.5, 4], location: [-9, 9, -5.5, 6], restaurant: [-10, 10, -6.5, 11.2], ecole: [-10, 10, -6, 8.5], secours: [-9, 6.5, -6, 5.5],
@@ -224,16 +239,22 @@ export const FOOT = {
   refuge: [-13, 13, -6.5, 13], restoAlt: [-13, 13, -6.5, 13], igloo: [-11, 12, -6, 9],
 };
 /** emprise tournée, relative au centre : [x0, x1, z0, z1] */
+const _fb = new Map();
 export function footBox(type, rot = 0) {
+  const key = type + Math.round((rot * 2) / Math.PI);
+  const hit = _fb.get(key);
+  if (hit) return hit;
   const [a, b, c, d] = FOOT[type] || [-5, 5, -4.5, 4.5];
   const C = Math.round(Math.cos(rot)), S = Math.round(Math.sin(rot));
   const p = [[a, c], [b, c], [a, d], [b, d]].map(([x, z]) => [x * C + z * S, -x * S + z * C]);
-  return [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))];
+  const out = [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))];
+  _fb.set(key, out);
+  return out;
 }
 // ruelles piétonnes entre les rues
 export const ALLEYS = [-57, 16, 96];
 export const TOWN = [[-106, 45, 118, 108], [114, 82, 162, 118]];
-// quartiers à acheter : rects [x0, z0, x1, z1], streets [x0, z0, x1, z1]
+// quartiers des anciennes parties (on agrandit désormais en coupant la forêt) : rects [x0, z0, x1, z1], streets [x0, z0, x1, z1]
 export const DISTRICTS = {
   sud: { name: 'Quartier Sud', icon: '🏘️', cost: 6000, appeal: 5, rects: [[-106, 108, 120, 153]], streets: [[-100, 130, 116, 130], [16, 76, 16, 130], [-57, 76, -57, 130], [96, 76, 96, 130]], desc: 'Une seconde rue derrière le village : deux rangées de terrains.', view: [0, 130] },
   ouest: { name: 'Quartier des Mélèzes', icon: '🌲', cost: 18000, appeal: 8, req: 'sud', rects: [[-164, 45, -106, 153]], streets: [[-160, 70, -100, 70], [-160, 130, -100, 130], [-132, 70, -132, 130]], desc: 'Un coin tranquille à l’ouest, idéal pour les chalets.', view: [-134, 100] },

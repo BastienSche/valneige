@@ -18,6 +18,7 @@ import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
 import { PlaceTool } from './place.js';
 import { ClearTool } from './clear.js';
+import { EdgePan } from './edge.js';
 import { SkiRun } from './ski.js';
 import { Extras } from './extras.js';
 
@@ -40,6 +41,7 @@ function start() {
   const draw = new DrawTool(game, rig, camera, canvas, hud);
   const place = new PlaceTool(game, rig, camera, canvas, hud);
   const axe = new ClearTool(game, rig, camera, canvas, hud);
+  const edge = new EdgePan(rig, canvas);
   const ski = new SkiRun(game, rig, camera, hud);
   const extras = new Extras(game, hud);
   const hazards = new Hazards(game, hud);
@@ -174,7 +176,10 @@ function start() {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     game.update(dt);
+    const tool = draw.active ? draw : place.active ? place : axe.active ? axe : null;
+    const pan = ski.active ? null : edge.update(dt, tool, tool?.finger || null);
     rig.update(dt);
+    if (pan) tool?.onPan?.(pan);
     ski.update(dt, now / 1000);
     extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active);
     place.update();
@@ -259,7 +264,7 @@ function start() {
       camera.position.setFromSpherical(new THREE.Spherical(r, polar, az)).add(rig.target);
       adv(0.1);
     };
-    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place, axe };
+    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place, axe, edge };
   }
 }
 

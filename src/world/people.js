@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColorBuilder } from './builder.js';
 import { pick } from '../util.js';
+import { mobile } from '../native.js';
 
 const SCALE = 1.12;
 const JACKETS = ['#e23b3b', '#2f6fd6', '#f2c230', '#2fa84f', '#e86aa6', '#7d4cc2', '#f08a24', '#2bb3a8', '#f5f5f5', '#25282f', '#ff5fa8', '#56c1ff', '#a4e04b'];
@@ -46,13 +47,13 @@ export class People {
       boxAt(0.17, 0.62, 0.2, -0.42, 0.4, 0.1, -0.35, -0.12),
       boxAt(0.17, 0.62, 0.2, 0.42, 0.4, 0.1, -0.35, 0.12),
     ]);
-    const head = strip(new THREE.IcosahedronGeometry(0.27, 1).translate(0, 0.98, 0));
+    const head = strip(new THREE.IcosahedronGeometry(0.27, mobile ? 0 : 1).translate(0, 0.98, 0));
     const cb = new ColorBuilder();
-    cb.add(new THREE.SphereGeometry(0.3, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2), '#ffffff', { y: 1.0 });
-    cb.add(new THREE.IcosahedronGeometry(0.11, 0), '#ffffff', { y: 1.33 });
+    cb.add(new THREE.SphereGeometry(0.3, mobile ? 6 : 9, mobile ? 3 : 5, 0, Math.PI * 2, 0, Math.PI / 2), '#ffffff', { y: 1.0 });
+    cb.add(mobile ? new THREE.OctahedronGeometry(0.12, 0) : new THREE.IcosahedronGeometry(0.11, 0), '#ffffff', { y: 1.33 });
     cb.box(0.46, 0.13, 0.14, '#141821', 0, 0.99, 0.22);
     const hat = cb.build();
-    const skis = mergeGeometries([
+    const skis = mobile ? mergeGeometries([boxAt(0.14, 0.06, 2.1, -0.17, 0.04, 0.12), boxAt(0.14, 0.06, 2.1, 0.17, 0.04, 0.12)]) : mergeGeometries([
       boxAt(0.14, 0.05, 1.8, -0.17, 0.03, 0.05), boxAt(0.14, 0.05, 1.8, 0.17, 0.03, 0.05),
       boxAt(0.14, 0.05, 0.28, -0.17, 0.09, 1.02, -0.5), boxAt(0.14, 0.05, 0.28, 0.17, 0.09, 1.02, -0.5),
     ]);
@@ -79,6 +80,7 @@ export class People {
     this.free = [];
     for (let i = max - 1; i >= 0; i--) this.free.push(i);
     this.used = 0;
+    this.live = new Uint8Array(max);
     this.base = new THREE.Matrix4();
     this.loc = new THREE.Matrix4();
     this.tmp = new THREE.Matrix4();
@@ -90,6 +92,7 @@ export class People {
   alloc(look) {
     if (!this.free.length) return -1;
     const i = this.free.pop();
+    this.live[i] = 1;
     this.used = Math.max(this.used, i + 1);
     for (const k in this.parts) {
       this.parts[k].setColorAt(i, look[k]);
@@ -101,8 +104,12 @@ export class People {
   release(i) {
     if (i < 0) return;
     for (const k in this.parts) this.parts[k].setMatrixAt(i, HID);
-    this.free.push(i);
-    this.free.sort((a, b) => b - a);
+    this.live[i] = 0;
+    while (this.used > 0 && !this.live[this.used - 1]) this.used--;
+    // les places basses d'abord : moins d'instances à envoyer
+    let k = this.free.length;
+    while (k > 0 && this.free[k - 1] < i) k--;
+    this.free.splice(k, 0, i);
   }
 
   _part(mesh, i, ty, tz, rx, sy = 1, tx = 0, ry = 0) {
@@ -188,6 +195,8 @@ export class People {
     for (const k in this.parts) {
       const m = this.parts[k];
       m.count = this.used;
+      m.instanceMatrix.clearUpdateRanges();
+      m.instanceMatrix.addUpdateRange(0, this.used * 16);
       m.instanceMatrix.needsUpdate = true;
     }
   }

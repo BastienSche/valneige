@@ -193,6 +193,99 @@ function writeCells(i0, j0, i1, j1) {
   }
 }
 
+// ─── terrasses du village : le sol est parfaitement plat sous chaque bâtiment, dans n'importe quel ordre ───
+const terraces = new Map(); // id -> { x0, z0, x1, z1, y }
+const TJ0 = Math.floor((38 - NORTH) / CELL);
+let natural = null; // relief sans les terrasses
+const keepNatural = () => { natural ||= heights.slice(TJ0 * N); };
+const gapTo = (t, x, z) => Math.hypot(Math.max(t.x0 - x, 0, x - t.x1), Math.max(t.z0 - z, 0, z - t.z1));
+
+/** réserve le sol d'un bâtiment ; les voisins proches partagent le même niveau */
+export function setTerrace(id, x0, z0, x1, z1) {
+  keepNatural();
+  terraces.delete(id);
+  let near = null, nd = 11;
+  for (const t of terraces.values()) { const d = Math.hypot(Math.max(t.x0 - x1, 0, x0 - t.x1), Math.max(t.z0 - z1, 0, z0 - t.z1)); if (d < nd) { nd = d; near = t; } }
+  let y = 0, n = 0;
+  const hs = heights;
+  for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) {
+    const i = Math.round((x0 + ((x1 - x0) * a) / 4 + HALF) / CELL), j = Math.round((z0 + ((z1 - z0) * b) / 4 - NORTH) / CELL);
+    y += j >= TJ0 ? natural[(j - TJ0) * N + i] : hs[j * N + i];
+    n++;
+  }
+  terraces.set(id, { x0, z0, x1, z1, y: near ? near.y : y / n });
+}
+export function dropTerrace(id) { terraces.delete(id); }
+
+/** applique toutes les terrasses ; renvoie l'étendue modifiée ou null */
+export function settle() {
+  if (!natural) return null;
+  const M = 5.3, B = 15; // marge plate (plus grande qu'une case), puis raccord
+  let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+  const T = [...terraces.values()];
+  for (let j = TJ0; j <= ROWS; j++) for (let i = 0; i < N; i++) {
+    const x = -HALF + i * CELL, z = NORTH + j * CELL;
+    let sw = 0, sy = 0, dm = 1e9;
+    for (const t of T) {
+      const d = gapTo(t, x, z);
+      if (d > M + B) continue;
+      const w = 1 / (d + 0.15) ** 2;
+      sw += w;
+      sy += w * t.y;
+      if (d < dm) dm = d;
+    }
+    const n = natural[(j - TJ0) * N + i];
+    const h = sw ? lerp(n, sy / sw, 1 - smoothstep(M, M + B, dm)) : n;
+    const k = j * N + i;
+    if (Math.abs(heights[k] - h) < 1e-4) continue;
+    heights[k] = h;
+    a0 = Math.min(a0, i); a1 = Math.max(a1, i); b0 = Math.min(b0, j); b1 = Math.max(b1, j);
+  }
+  if (a1 < a0) return null;
+  writeCells(Math.max(0, a0 - 1), Math.max(first, b0 - 1), Math.min(SEG - 1, a1), Math.min(ROWS - 1, b1));
+  return { x0: -HALF + (a0 - 1) * CELL, x1: -HALF + (a1 + 1) * CELL, z0: NORTH + (b0 - 1) * CELL, z1: NORTH + (b1 + 1) * CELL };
+}
+
+/**
+ * Taille la montagne sous une piste : plate en largeur, descente régulière.
+ * @param keep points à ne pas toucher (gares, bâtiments) : [x, z, rayon]
+ * Renvoie l'étendue modifiée.
+ */
+export function carve(path, half, keep = [], blend = 8) {
+  const n = path.n, y = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0, c = 0;
+    for (let k = Math.max(0, i - 7); k <= Math.min(n - 1, i + 7); k++) { s += path.y[k]; c++; }
+    y[i] = s / c;
+  }
+  // les extrémités restent à leur hauteur, et on ne remonte presque pas
+  for (let i = 0; i < 8 && i < n; i++) { const t = i / 8; y[i] = lerp(path.y[i], y[i], t); y[n - 1 - i] = lerp(path.y[n - 1 - i], y[n - 1 - i], t); }
+  for (let i = 1; i < n; i++) if (y[i] > y[i - 1] + 0.15) y[i] = Math.max(y[i - 1] + 0.15, path.y[i] - 5);
+  const R = half + blend, best = new Map();
+  for (let i = 0; i < n; i++) {
+    const i0 = Math.max(0, Math.ceil((path.x[i] - R + HALF) / CELL)), i1 = Math.min(SEG, Math.floor((path.x[i] + R + HALF) / CELL));
+    const j0 = Math.max(first, Math.ceil((path.z[i] - R - NORTH) / CELL)), j1 = Math.min(ROWS, Math.floor((path.z[i] + R - NORTH) / CELL));
+    for (let j = j0; j <= j1; j++) for (let a = i0; a <= i1; a++) {
+      const d = Math.hypot(-HALF + a * CELL - path.x[i], NORTH + j * CELL - path.z[i]);
+      if (d > R) continue;
+      const k = j * N + a, o = best.get(k);
+      if (!o || d < o[0]) best.set(k, [d, y[i]]);
+    }
+  }
+  let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+  for (const [k, [d, t]] of best) {
+    const a = k % N, j = (k / N) | 0, x = -HALF + a * CELL, z = NORTH + j * CELL;
+    let w = (1 - smoothstep(half, R, d)) * (1 - smoothstep(26, 36, z));
+    for (const [kx, kz, kr] of keep) { const q = Math.hypot(kx - x, kz - z); if (q < kr + 8) w *= smoothstep(kr, kr + 8, q); }
+    if (w <= 0.01) continue;
+    heights[k] = lerp(heights[k], clamp(t, heights[k] - 24, heights[k] + 24), w);
+    a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, j); b1 = Math.max(b1, j);
+  }
+  if (a1 < a0) return null;
+  writeCells(Math.max(0, a0 - 1), Math.max(first, b0 - 1), Math.min(SEG - 1, a1), Math.min(ROWS - 1, b1));
+  return { x0: -HALF + (a0 - 1) * CELL, x1: -HALF + (a1 + 1) * CELL, z0: NORTH + (b0 - 1) * CELL, z1: NORTH + (b1 + 1) * CELL };
+}
+
 /** Aplanit une zone (gare construite par le joueur). */
 export function flatten(x, z, r, blend = 14) {
   const h = heightAt(x, z);
@@ -206,6 +299,7 @@ export function flatten(x, z, r, blend = 14) {
       const d = Math.hypot(-HALF + i * CELL - x, NORTH + j * CELL - z);
       if (d >= R) continue;
       heights[j * N + i] = lerp(heights[j * N + i], h, 1 - smoothstep(r, R, d));
+      if (natural && j >= TJ0) natural[(j - TJ0) * N + i] = lerp(natural[(j - TJ0) * N + i], h, 1 - smoothstep(r, R, d));
     }
   }
   writeCells(Math.max(0, i0 - 1), Math.max(first, j0 - 1), Math.min(SEG - 1, i1), Math.min(ROWS - 1, j1));

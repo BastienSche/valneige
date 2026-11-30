@@ -1,5 +1,5 @@
 // Menu Construire : catalogue avec quantités, accès direct à ce qu'on possède, améliorations rapides.
-import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, CATS, DIFF, ECON, lv } from '../config.js';
+import { UNLOCK, BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, CATS, DIFF, ECON, lv } from '../config.js';
 import { fmtMoney, fmtShort } from '../util.js';
 import { sfx } from '../audio.js';
 import { COMBOS, CAT_LABEL, starsOf, stepFor, comboGain, combosFor, advise, goldGate } from '../advisor.js';
@@ -29,7 +29,7 @@ const METHODS = {
     if (tab === 'village') return PLOTS.filter((p) => S.plots[p.id]).map((p) => g.info('plot', p.id));
     if (tab === 'lift') return Object.keys(S.lifts).map((id) => g.info('lift', id));
     if (tab === 'slope') return Object.keys(S.slopes).map((id) => g.info('slope', id));
-    return [...Object.keys(S.massifs), ...Object.keys(S.districts)];
+    return Object.keys(S.massifs);
   },
 
   _fillBuild(keep = 0) {
@@ -136,7 +136,8 @@ const METHODS = {
       spot((e) => e.dataset.type === act.type);
     } else if (act.t === 'sel') this.select(act.kind, act.id);
     else if (act.t === 'slope' || act.t === 'lift') { this.tab = act.t; this.bview = 'new'; this.openBuild(); spot((e) => e.classList.contains('hero')); } else if (act.t === 'massif') this.selectMassif(act.id);
-    else if (act.t === 'district') { this.tab = 'massif'; this.openBuild(); spot((e) => e.textContent.includes(g.districtInfo(act.id).def.name)); } else if (act.t === 'tab') { this.tab = act.tab; this.openBuild(); } else if (act.t === 'price') this.select('plot', g.idsOf('billetterie')[0]);
+    else if (act.t === 'axe') this.axe.start();
+    else if (act.t === 'tab') { this.tab = act.tab; this.openBuild(); } else if (act.t === 'price') this.select('plot', g.idsOf('billetterie')[0]);
     else if (act.t === 'talents') this.openTalents();
     else if (act.t === 'stats') this.openStats();
     else if (act.t === 'map') this.openMap();
@@ -240,7 +241,7 @@ const METHODS = {
       if (d.price) rows.push(['Prix', fmtMoney(lv(d.price, 1))]);
       rows.push(['Attractivité', '+' + (kind === 'slope' ? d.appealV ?? DIFF[d.diff].appeal : lv(d.appeal, 1))], ['Entretien / jour', fmtMoney(kind === 'slope' ? 8 * ECON.mult : lv(d.upkeep, 1))]);
       const blocked = kind === 'plot' && W.plots[id].blocked;
-      h += i.reqOk && blocked ? `<button class="big num${S.money >= g.typeInfo(type).cost ? '' : ' no'}" id="s-place">📍 Choisir l’endroit · ${fmtMoney(g.typeInfo(type).cost)}</button>` : i.reqOk ? `<button class="big num" id="s-buy"></button>${free ? '<div class="acts"><button id="s-place"><i>📍</i>Choisir un autre endroit</button></div>' : ''}` : `<button class="big no">🔒 Nécessite : ${esc(LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '')}</button>`;
+      h += i.reqOk && blocked ? `<button class="big num${S.money >= g.typeInfo(type).cost ? '' : ' no'}" id="s-place">📍 Choisir l’endroit · ${fmtMoney(g.typeInfo(type).cost)}</button>` : i.reqOk ? `<button class="big num" id="s-buy"></button>${free ? '<div class="acts"><button id="s-place"><i>📍</i>Choisir un autre endroit</button></div>' : ''}` : `<button class="big no">🔒 Nécessite : ${esc(i.need)}</button>`;
       h += `<p class="desc top">${esc(i.desc)}</p>${this._links(links)}<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
     } else {
       h += '<section data-tab="⚡ Gérer"><div class="grid num" id="s-live"></div>';
@@ -347,11 +348,14 @@ const METHODS = {
     for (const cat of cats) {
       // conseillés, puis ce qu'on n'a pas, puis le reste ; ce qui est complet passe en bas
       const rank = (i) => (!i.reqOk ? 5 : i.full ? 4 : hot.has(i.type) ? 0 : !i.count ? 1 : 2);
-      const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => rank(a) - rank(b) || a.cost - b.cost);
+      const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => rank(a) - rank(b) || (a.reqOk ? 0 : a.unlock - b.unlock) || a.cost - b.cost);
+      // on montre les deux prochains déblocages, les autres restent à découvrir
+      const lock = types.filter((i) => !i.reqOk), hide = new Set(lock.slice(2).map((i) => i.type));
       const have = types.reduce((a, i) => a + i.count, 0);
       body.insertAdjacentHTML('beforeend', `<div class="sec">${CATS[cat]}${have ? `<b class="num">${have}</b>` : ''}</div>`);
       for (const i of types) {
-        const need = i.reqOk ? '' : LIFTS[i.req.lift]?.name || '';
+        if (hide.has(i.type)) continue;
+        const need = i.need;
         const ids = g.idsOf(i.type);
         const d = i.def;
         const c = document.createElement('div');
@@ -361,7 +365,7 @@ const METHODS = {
         const tags = [`💖 +${d.appeal[0]}`, d.capacity && `${d.kind === 'lodging' ? '🛏️' : '🅿️'} ${d.capacity[0]}`, d.slots && `👥 ${d.slots[0]}`, d.price && `💶 ${fmtShort(d.price[0])}`].filter(Boolean);
         c.innerHTML = `<span class="ico">${i.icon}${i.count ? `<em class="num">${i.count}</em>` : ''}</span>
           <span class="txt"><b>${esc(i.name)}${hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
-          ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : '<span class="price no">🔒</span>'}
+          ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : `<span class="price no lk">🔒<small>${esc(need.startsWith('niveau') ? 'Niv. ' + need.slice(7) : need)}</small></span>`}
           ${i.reqOk ? `<div class="prog num"><i><i style="width:${Math.min(100, (i.count / i.limit.n) * 100)}%"></i></i><b>${i.count} / ${i.limit.n}</b><small>${i.full ? (i.limit.next ? '🔓 +1 avec ' + esc(i.limit.next) : 'Maximum atteint') : i.limit.n < i.limit.max && i.limit.next ? 'jusqu’à ' + i.limit.max : ''}</small></div>` : ''}
           ${ids.length ? this._pills(ids.map((id, k) => { const n = g.info('plot', id), f = g.facilities[id]; return d.kind === 'deco' ? { id, t: `n° ${k + 1}` } : { id, t: lvl(n.level), s: f?.today.revenue ? fmtShort(f.today.revenue) : '', up: n.upCost != null && n.upCost <= S.money }; })) : ''}`;
         this._bindPills(c, 'plot');
@@ -380,6 +384,8 @@ const METHODS = {
         body.append(c);
       }
     }
+    const more = cats.reduce((a, c) => a + Math.max(0, Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === c && g.typeInfo(t).need).length - 2), 0);
+    if (more) body.insertAdjacentHTML('beforeend', `<p class="desc center">🔒 ${more} autre${more > 1 ? 's' : ''} à débloquer en montant de niveau</p>`);
     if (this.bcat === 'all' || this.bcat === 'food') {
       const mtn = PLOTS.filter((p) => p.mountain);
       if (mtn.length) body.insertAdjacentHTML('beforeend', '<div class="sec">🏔️ En altitude</div>');
@@ -390,7 +396,7 @@ const METHODS = {
   /** élément à exemplaire unique (remontée, piste ou restaurant prévus) */
   _unique(body, i) {
     const g = this.g;
-    const need = i.reqOk ? '' : LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name || '';
+    const need = i.need;
     let tags = i.level ? '' : `<span class="tag">💖 +${i.kind === 'slope' ? DIFF[i.def.diff].appeal : lv(i.def.appeal, 1)}</span>`;
     if (i.kind === 'lift' && !i.level) {
       const inc = i.def.slopes.filter((s) => SLOPES[s].bundled).map((s) => SLOPES[s].name);
@@ -398,7 +404,7 @@ const METHODS = {
     }
     const c = document.createElement('div');
     c.className = 'bcard' + (i.level ? ' has' : i.reqOk ? '' : ' locked');
-    c.innerHTML = `<button class="go"><span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p class="num">${esc(i.level ? this._glance(i) : i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags}</span>` : ''}</span></button>${i.level ? `<span class="price done num">${lvl(i.level)}</span>` : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>Voir</small></button>` : '<span class="price no">🔒</span>'}`;
+    c.innerHTML = `<button class="go"><span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p class="num">${esc(i.level ? this._glance(i) : i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags}</span>` : ''}</span></button>${i.level ? `<span class="price done num">${lvl(i.level)}</span>` : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>Voir</small></button>` : `<span class="price no lk">🔒<small>${esc(need.startsWith('niveau') ? 'Niv. ' + need.slice(7) : need)}</small></span>`}`;
     c.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.select(i.kind, i.id); }));
     this._cardHover(c, i.kind, i.id);
     body.append(c);
@@ -410,8 +416,9 @@ const METHODS = {
     const sl = tab === 'slope';
     const n = g.customCount(sl ? 'slopes' : 'lifts'), max = sl ? g.maxSlopes() : g.maxLifts();
     const hero = document.createElement('button');
-    hero.className = 'card hero';
-    hero.innerHTML = `<span class="ico">✏️</span><span class="txt"><b>${sl ? 'Trace ta propre piste' : 'Installe ta remontée'}</b><p>${sl ? 'Au doigt, d’un sommet vers le village, une piste ou un autre sommet.' : 'Depuis le village, un sommet ou le bord d’une piste.'}</p><span class="tags num"><span class="tag">${n} / ${max} ${sl ? 'tracées' : 'installées'}</span></span></span><span class="price">GO</span>`;
+    const open = g.can('draw');
+    hero.className = 'card hero' + (open ? '' : ' locked');
+    hero.innerHTML = `<span class="ico">✏️</span><span class="txt"><b>${sl ? 'Trace ta propre piste' : 'Installe ta remontée'}</b><p>${sl ? 'Au doigt, d’un sommet vers le village, une piste ou un autre sommet.' : 'Depuis le village, un sommet ou le bord d’une piste.'}</p><span class="tags num"><span class="tag">${n} / ${max} ${sl ? 'tracées' : 'installées'}</span></span></span><span class="price${open ? '' : ' no'}">${open ? 'GO' : `🔒 Niv. ${UNLOCK.tool.draw}`}</span>`;
     hero.addEventListener('click', () => { sfx('click'); if (sl) this.draw.startSlope(); else this.draw.startLift(); });
     body.append(hero);
     const all = Object.keys(sl ? SLOPES : LIFTS).map((id) => g.info(sl ? 'slope' : 'lift', id)).filter((i) => !i.level && !(sl && i.def.bundled)).sort((a, b) => b.reqOk - a.reqOk || a.cost - b.cost);

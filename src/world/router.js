@@ -91,6 +91,97 @@ export function findRun(sx, sz, goal, inside, extra = () => 0, { grade = 0.75, s
   return null;
 }
 
+/**
+ * Toutes les descentes possibles depuis un point.
+ * Renvoie { each(fn), cell(x,z), path(k), reach(k), drop(k), flat(k), X, Z, C }.
+ * @param maxClimb montée cumulée tolérée (petites bosses)
+ */
+export function floodRun(sx, sz, inside, extra = () => 0, { grade = 0.75, stiff = 4, maxClimb = 7, cliff = 1.25 } = {}) {
+  const Z0 = zMin() + 6, X0 = -HALF + 6;
+  const W = Math.floor((HALF * 2 - 12) / C), D = Math.floor((48 - Z0) / C) + 1;
+  const n = W * D;
+  const h = new Float32Array(n).fill(NaN), ex = new Float32Array(n), climb = new Float32Array(n), flat = new Float32Array(n);
+  const dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
+  const X = (k) => X0 + (k % W) * C, Z = (k) => Z0 + Math.floor(k / W) * C;
+  const look = (k) => { if (Number.isNaN(h[k])) { const x = X(k), z = Z(k); h[k] = heightAt(x, z); ex[k] = inside(x, z) ? extra(x, z) : -1; } return h[k]; };
+  const heap = [];
+  const push = (c, k) => { let i = heap.push([c, k]) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= c) break; const t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; } };
+  const pop = () => {
+    const top = heap[0], last = heap.pop(), len = heap.length;
+    if (len) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        let m = i; const l = 2 * i + 1, r = l + 1;
+        if (l < len && heap[l][0] < heap[m][0]) m = l;
+        if (r < len && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m;
+      }
+    }
+    return top;
+  };
+  const clampi = (v, m) => Math.max(0, Math.min(m, v));
+  const cell = (x, z) => clampi(Math.round((z - Z0) / C), D - 1) * W + clampi(Math.round((x - X0) / C), W - 1);
+  const s = cell(sx, sz);
+  dist[s] = 0;
+  look(s);
+  h[s] = Math.max(h[s], heightAt(sx, sz));
+  push(0, s);
+  while (heap.length) {
+    const [c, k] = pop();
+    if (c > dist[k]) continue;
+    const i = k % W, j = Math.floor(k / W), a = look(k);
+    for (const [di, dj, L] of STEPS) {
+      const ii = i + di, jj = j + dj;
+      if (ii < 0 || jj < 0 || ii >= W || jj >= D) continue;
+      const q = jj * W + ii, dy = look(q) - a;
+      if (ex[q] < 0) continue;
+      const up = climb[k] + Math.max(0, dy);
+      if (up > maxClimb || h[q] > h[s] + 1 || -dy > L * cliff) continue; // ni montée, ni falaise
+      const w = L * (1 + ex[q]) + Math.max(0, dy) * 40 + Math.max(0, -dy / L - grade) * L * stiff;
+      if (c + w < dist[q]) {
+        dist[q] = c + w;
+        prev[q] = k;
+        climb[q] = up;
+        flat[q] = flat[k] + L;
+        push(c + w, q);
+      }
+    }
+  }
+  return {
+    X, Z, C, cell, y0: h[s], start: s, dist,
+    reach: (k) => dist[k] < Infinity,
+    drop: (k) => h[s] - h[k],
+    flat: (k) => flat[k],
+    path: (k) => { const out = []; for (let q = k; q >= 0; q = prev[q]) out.push([X(q), Z(q)]); return out.reverse(); },
+    each: (fn) => { for (let k = 0; k < n; k++) if (dist[k] < Infinity) fn(k, X(k), Z(k)); },
+  };
+}
+
+/** cases d'où une arrivée reste atteignable (le reste est un cul-de-sac) ; même grille que floodRun */
+export function escapes(inside, goal) {
+  const Z0 = zMin() + 6, X0 = -HALF + 6;
+  const W = Math.floor((HALF * 2 - 12) / C), D = Math.floor((48 - Z0) / C) + 1, n = W * D;
+  const h = new Float32Array(n), ok = new Uint8Array(n), st = [];
+  for (let k = 0; k < n; k++) {
+    const x = X0 + (k % W) * C, z = Z0 + Math.floor(k / W) * C;
+    h[k] = inside(x, z) ? heightAt(x, z) : -1e9;
+    if (h[k] > -1e8 && goal(x, z)) { ok[k] = 1; st.push(k); }
+  }
+  while (st.length) {
+    const k = st.pop(), i = k % W, j = Math.floor(k / W);
+    for (const [di, dj] of STEPS) {
+      const a = i - di, b = j - dj;
+      if (a < 0 || b < 0 || a >= W || b >= D) continue;
+      const q = b * W + a;
+      if (ok[q] || h[q] < -1e8 || h[k] - h[q] > 1.1 || h[q] - h[k] > Math.hypot(di, dj) * C * 1.25) continue;
+      ok[q] = 1;
+      st.push(q);
+    }
+  }
+  return ok;
+}
+
 /** adoucit et rééchantillonne un tracé [x, z] */
 export function smoothRun(src, gap = 11, passes = 4) {
   let pts = src;

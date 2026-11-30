@@ -745,3 +745,24 @@ button { -webkit-user-select: none; user-select: none; }
 .lg i { width: 12px; height: 12px; border-radius: 4px; background: #00d45a; border: 2px solid var(--edge); margin-left: 5px; }
 .lg i.y { background: #ffe600; }
 .lg i.r { background: #ff5050; }
+
+/* ───── tracé guidé ───── */
+.dchips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -6px; touch-action: pan-x; scrollbar-width: none; min-height: 58px; align-items: center; }
+.dchips::-webkit-scrollbar { display: none; }
+.dchips button { flex: none; min-height: 50px; padding: 5px 13px; border-radius: 15px; border: 2.5px solid var(--edge); background: linear-gradient(#fff, #e3ecf9); box-shadow: 0 3px 0 var(--edge); text-align: left; line-height: 1.15; color: #17315f; }
+.dchips button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.dchips b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; font-weight: 800; white-space: nowrap; }
+.dchips b i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid var(--edge); }
+.dchips small { display: block; font-size: 12px; font-weight: 700; color: #4d648c; white-space: nowrap; }
+.dchips .join { background: linear-gradient(#e9dcff, #cdb3ff); }
+.dchips .wait { font-size: 13px; font-weight: 700; color: #4d648c; padding: 0 8px; }
+.gbtn.white { background: linear-gradient(#fff, #dfe8f7); color: #17315f; font-size: 14px; padding: 0 12px; white-space: nowrap; }
+
+/* ───── déblocages ───── */
+.speed button.lock { opacity: 0.65; font-size: 13px; }
+.dstyles button.lock { opacity: 0.6; background: #e6ecf5; }
+.unl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 14px; }
+.unl div { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 14px; border: 2.5px solid var(--edge); background: linear-gradient(#fff, #fff3d2); min-width: 0; }
+.unl i { font-style: normal; font-size: 24px; }
+.unl b { font-size: 13.5px; line-height: 1.15; min-width: 0; }
+.price.lk small { max-width: 84px; white-space: normal; line-height: 1.05; }

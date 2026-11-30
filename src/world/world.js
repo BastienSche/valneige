@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PLOTS, BUILDINGS, DISTRICTS, footBox, LIFTS, SLOPES, MASSIFS, THEME, diffOf, GAPS_X, STREET_Z, SNOW_Z, NORTH_Z, SOUTH_Z } from '../config.js';
-import { buildTerrain, heightAt, flatten, openNorth, growStart, growStep, massifDelta, massifGhost } from './terrain.js';
+import { buildTerrain, heightAt, flatten, openNorth, growStart, growStep, massifDelta, massifGhost, setTerrace, dropTerrace, settle, carve } from './terrain.js';
 import { findRun, smoothRun } from './router.js';
 import { Sky } from './sky.js';
 import { Nature } from './nature.js';
@@ -12,7 +12,7 @@ import { GroundPath, ribbonGeometry } from './paths.js';
 import { Builder, ColorBuilder } from './builder.js';
 import { MAT, makeSign, setNightMaterials } from './materials.js';
 import { Batch } from './batch.js';
-import { Ways } from './ways.js';
+import { Ways, ROAD_W, roadGeometries, roadMesh } from './ways.js';
 import { buildModel, buildPlotMarker, BUILDING_DECOR } from './buildings.js';
 import { clamp, easeOutElastic, rand, pick } from '../util.js';
 
@@ -196,7 +196,7 @@ export class World {
     scene.add(this.terrain);
     this.fx = new FX(scene);
     this.batch = new Batch(scene);
-    this.people = new People(scene, 500);
+    this.people = new People(scene, 660);
     this.massifs = {}; // sortis de terre
     this.growing = null;
     this.lifts = {};
@@ -291,6 +291,39 @@ export class World {
     }
   }
 
+  /** taille la montagne sous une piste ; quick : au chargement, rien n'est encore construit */
+  carveSlope(id, quick = false) {
+    const s = this.slopes[id];
+    if (!s) return;
+    const keep = [];
+    for (const k in this.lifts) { const l = this.lifts[k]; keep.push([l.top.x, l.top.z, l.def.massif ? 16 : 10], [l.base.x, l.base.z, 9]); }
+    for (const k in this.plots) { const e = this.plots[k]; if (e.plot.mountain) keep.push([e.pos.x, e.pos.z, 13]); }
+    this.nature.dropRocks((x, z, k) => s.path.distanceTo(x, z) < s.def.width / 2 + 2 + k * 1.1);
+    const r = carve(s.path, s.def.width / 2 + 2.5, keep);
+    if (!r) return;
+    if (quick) return;
+    const near = (p, m) => p.x.some((x, i) => i % 3 === 0 && x > r.x0 - m && x < r.x1 + m && p.z[i] > r.z0 - m && p.z[i] < r.z1 + m);
+    this.nature.ground((x, z) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+    for (const k in this.slopes) { const o = this.slopes[k]; if (k === id || (o.built && near(o.path, 4))) o.reshape(); }
+    for (const k in this.lifts) {
+      const l = this.lifts[k];
+      if (!l.built) continue;
+      for (let t = 0.08; t < 0.95; t += 0.04) { const x = l.base.x + (l.top.x - l.base.x) * t, z = l.base.z + (l.top.z - l.base.z) * t; if (s.path.distanceTo(x, z) < s.def.width / 2 + 10) { l.refit(); break; } }
+    }
+  }
+
+  /** une piste peut-elle passer ici ? (ni bâtiment d'altitude, ni terrain à vendre) */
+  skiable(x, z, from = null) {
+    if (!this.inDomain(x, z)) return false;
+    for (const k in this.plots) {
+      const p = this.plots[k];
+      if (!p.plot.mountain || p.blocked) continue;
+      const r = from && Math.hypot(p.pos.x - from.x, p.pos.z - from.z) < 26 ? 11 : 19;
+      if ((p.pos.x - x) ** 2 + (p.pos.z - z) ** 2 < r * r) return false;
+    }
+    return true;
+  }
+
   /** stations suivantes : les pistes d'origine épousent le relief */
   _autoSlopes() {
     const done = [];
@@ -331,15 +364,30 @@ export class World {
   }
 
   // ───────────── ville ─────────────
-  /** prépare le sol d'un bâtiment : terrasse et déboisement */
-  prepare(type, x, z, rot) {
+  /** prépare le sol d'un bâtiment : terrasse plate et déboisement (now : applique tout de suite) */
+  prepare(id, type, x, z, rot, now = true) {
     const F = footBox(type, rot);
-    const R = Math.max(-F[0], F[1], -F[2], F[3]);
-    let lo = 1e9, hi = -1e9;
-    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) { const h = heightAt(x + a * R, z + b * R); lo = Math.min(lo, h); hi = Math.max(hi, h); }
-    this.nature.clearZone((a, b) => Math.abs(a - x) < R + 2 && Math.abs(b - z) < R + 2, false);
+    this.nature.clearZone((a, b) => a > x + F[0] - 3.5 && a < x + F[1] + 3.5 && b > z + F[2] - 3.5 && b < z + F[3] + 3.5, false);
     this.nature.dropStumps((a, b) => a > x + F[0] - 1.5 && a < x + F[1] + 1.5 && b > z + F[2] - 1.5 && b < z + F[3] + 1.5);
-    if (hi - lo > 0.7) this.flattenAt(x, z, R + 1);
+    setTerrace(id, x + F[0] - 0.5, z + F[2] - 0.5, x + F[1] + 0.5, z + F[3] + 0.5);
+    if (now) this.settle();
+  }
+  /** le terrain d'un bâtiment vendu retrouve son relief */
+  drop(id) { dropTerrace(id); this.settle(); }
+  /** remet en place tout ce qui repose sur un sol modifié */
+  settle() {
+    const r = settle();
+    if (!r) return;
+    this.nature.ground((x, z) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+    for (const id in this.plots) {
+      const e = this.plots[id];
+      if (e.plot.mountain) continue;
+      const y = heightAt(e.pos.x, e.pos.z);
+      if (Math.abs(y - e.pos.y) < 0.02) continue;
+      e.pos.y = y;
+      if (e.level) { const L = e.level; e.clear(); e.setLevel(L, true); }
+      if (e.marker) e.marker.position.y = y;
+    }
   }
 
   /** abat les arbres d'une parcelle */
@@ -353,7 +401,7 @@ export class World {
     for (const [x0, z0, x1, z1] of D.streets) {
       const main = Math.hypot(x1 - x0, z1 - z0) > 70;
       const n = Math.max(2, Math.round(Math.hypot(x1 - x0, z1 - z0) / 24));
-      this._ribbon(Array.from({ length: n + 1 }, (_, k) => [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n]), main ? 7.5 : 4.5, MAT.path, 0.1);
+      this._road(Array.from({ length: n + 1 }, (_, k) => [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n]), main ? 7 : ROAD_W);
       for (let k = 0; k <= n; k++) {
         const x = x0 + ((x1 - x0) * k) / n + (x0 === x1 ? 3 : 0), z = z0 + ((z1 - z0) * k) / n + (z0 === z1 ? 4.6 : 0);
         const y = heightAt(x, z);
@@ -378,7 +426,7 @@ export class World {
   hubs() { return Object.keys(this.massifs).filter((id) => MASSIFS[id].hub && this.lifts['l' + id]).map((id) => ({ id, lift: 'l' + id, M: MASSIFS[id], pos: this.massifs[id].pos })); }
 
   bounds() {
-    const b = { x0: -190, x1: 200, z0: -250, z1: 200, max: 520 };
+    const b = { x0: -190, x1: 205, z0: -250, z1: 275, max: 560 };
     for (const id in this.massifs) for (const [x0, x1, z0] of MASSIFS[id].areas) {
       b.x0 = Math.min(b.x0, x0); b.x1 = Math.max(b.x1, x1); b.z0 = Math.min(b.z0, z0); b.max = 680;
     }
@@ -389,10 +437,22 @@ export class World {
   findDescent(sx, sz, { to = null, wander = 0 } = {}) {
     const hub = to ? this.lifts[to].top : null;
     const goal = hub ? (x, z) => Math.hypot(x - hub.x, z - hub.z) < 20 : (x, z) => z >= 34 && x > -118 && x < 132;
+    const extra = this.runExtra(wander);
+    const run = findRun(sx, sz, goal, (x, z) => this.inDomain(x, z), extra);
+    if (!run) return null;
+    if (!hub) run[run.length - 1][1] = 38;
+    return run;
+  }
+
+  /** ce qu'une piste évite : gares, refuges, pistes voisines */
+  runExtra(wander = 0) {
     const seed = Math.random() * 100;
     const paths = Object.values(this.slopes).filter((s) => s.built).map((s) => s.path);
-    const extra = (x, z) => {
-      let e = 0;
+    // cases proches des pistes ouvertes : mieux vaut passer ailleurs
+    const busy = new Set();
+    for (const s of Object.values(this.slopes)) if (s.built) { const r = s.def.width / 2 + 8; for (let i = 0; i < s.path.n; i += 2) for (let a = Math.floor((s.path.x[i] - r) / 6); a <= (s.path.x[i] + r) / 6; a++) for (let b = Math.floor((s.path.z[i] - r) / 6); b <= (s.path.z[i] + r) / 6; b++) busy.add(a * 4096 + b); }
+    return (x, z) => {
+      let e = busy.has(Math.floor(x / 6) * 4096 + Math.floor(z / 6)) ? 0.9 : 0;
       for (const k in this.lifts) { const l = this.lifts[k]; if (l.built && (l.def.from || l.def.at) && Math.hypot(l.base.x - x, l.base.z - z) < 12) e += 4; }
       for (const p of PLOTS) if (p.mountain && Math.hypot(p.x - x, p.z - z) < 17) e += 5;
       if (wander) {
@@ -401,10 +461,6 @@ export class World {
       }
       return e;
     };
-    const run = findRun(sx, sz, goal, (x, z) => this.inDomain(x, z), extra);
-    if (!run) return null;
-    if (!hub) run[run.length - 1][1] = 38;
-    return run;
   }
 
   ghostMassif(id, on) {
@@ -553,24 +609,17 @@ export class World {
     delete this.lifts[id];
   }
 
-  _ribbon(pts, width, mat, yOff = 0.1) {
-    const path = new GroundPath(pts, 3);
-    const m = mat.clone();
-    m.polygonOffset = true;
-    m.polygonOffsetFactor = -2;
-    m.polygonOffsetUnits = -4;
-    const mesh = new THREE.Mesh(ribbonGeometry(path, width, { across: 4, yOff }), m);
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
-    return mesh;
+  /** route : même apparence partout */
+  _road(pts, width) {
+    const g = roadGeometries(pts, width);
+    this.scene.add(roadMesh(g.road, 'road'), roadMesh(g.edge, 'edge'));
   }
 
   _buildVillage() {
     // rue, route, passages vers la neige
-    this._ribbon([[-102, STREET_Z], [-40, STREET_Z], [40, STREET_Z], [118, STREET_Z]], 11, MAT.path, 0.08);
-    this._ribbon([[114, STREET_Z], [200, STREET_Z + 1], [300, STREET_Z - 2], [448, STREET_Z + 4]], 10, MAT.asphalt, 0.12);
-    this._ribbon([[126, STREET_Z], [128, 80], [130, 92]], 9, MAT.asphalt, 0.12);
-    for (const gx of GAPS_X) this._ribbon([[gx, STREET_Z - 3], [gx, 56], [gx, SNOW_Z]], 4.2, MAT.path, 0.09);
+    this._road([[-102, STREET_Z], [-40, STREET_Z], [40, STREET_Z], [118, STREET_Z], [200, STREET_Z + 1], [300, STREET_Z - 2], [448, STREET_Z + 4]], 10);
+    this._road([[128, STREET_Z], [128, 80], [128, 90]], 6);
+    for (const gx of GAPS_X) this._road([[gx, STREET_Z - 2], [gx, 56], [gx, SNOW_Z]], ROAD_W);
     // ligne médiane de la route
     const b = new Builder();
     for (let x = 122; x < 440; x += 8) b.box(3, 0.03, 0.25, MAT.white, x, heightAt(x, STREET_Z) + 0.18, STREET_Z);
@@ -815,6 +864,7 @@ export class World {
 
   update(dtSim, dtReal, ctx) {
     this.time += dtReal;
+    this._cam = ctx.cam;
     const { hour, weather, focus, dist, visitors } = ctx;
     // zone d'ombre proportionnelle au zoom
     const ext = clamp(dist * 0.62, 70, 210);
@@ -834,6 +884,7 @@ export class World {
     this.batch.update(dtReal, () => this._static());
     this.nature.update(dtReal);
     this.ways.update(dtReal);
+    if (this._cam) this.nature.lod(this._cam, dtReal);
     this._updateGrowth(dtReal);
     this.fx.update(dtReal, focus, weather, this.sky.night, dist, this.sky.clear);
     this._updateCars(Math.min(dtReal, 0.1), visitors);

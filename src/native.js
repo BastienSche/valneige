@@ -14,7 +14,7 @@ const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 export const standalone = native || expo || navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
 /** téléphone ou tablette : rendu allégé */
-export const mobile = window.matchMedia('(pointer: coarse)').matches || isIOS;
+export const mobile = window.matchMedia('(pointer: coarse)').matches || isIOS || (import.meta.env.DEV && location.search.includes('mobile'));
 export const canVibrate = native || expo || (navigator.maxTouchPoints > 0 && 'vibrate' in navigator);
 
 // ───────── vibrations (branchées sur les bruitages) ─────────

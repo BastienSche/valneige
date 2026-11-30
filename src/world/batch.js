@@ -40,14 +40,19 @@ export class Batch {
   build(roots) {
     this.drop();
     const by = new Map();
+    const c = new THREE.Vector3();
     for (const root of roots) {
       if (!root.visible) continue;
       root.updateWorldMatrix(true, true);
+      c.setFromMatrixPosition(root.matrixWorld);
+      const zone = c.lengthSq() > 1 ? `${Math.floor(c.x / 110)},${Math.floor(c.z / 110)}` : '';
       root.traverse((o) => {
         if (!o.isMesh || o.isInstancedMesh || !o.visible || o.userData.live || Array.isArray(o.material) || o.material.transparent) return;
         for (let p = o.parent; p && p !== root; p = p.parent) if (p.userData.live) return;
         const g = o.geometry;
-        const key = `${o.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join()}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
+        let z = zone;
+        if (!z) { if (!g.boundingSphere) g.computeBoundingSphere(); c.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld); z = `${Math.floor(c.x / 110)},${Math.floor(c.z / 110)}`; }
+        const key = `${z}|${o.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join()}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}`;
         if (!by.has(key)) by.set(key, []);
         by.get(key).push(o);
       });
@@ -63,7 +68,7 @@ export class Batch {
       m.receiveShadow = list[0].receiveShadow;
       m.matrixAutoUpdate = false;
       this.group.add(m);
-      for (const o of list) { o.layers.set(BATCHED); this.src.push(o); }
+      for (const o of list) { o.layers.set(BATCHED); this.src.push(o); o.geometry.dispose(); }
     }
   }
 }

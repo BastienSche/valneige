@@ -1,7 +1,7 @@
 // Défrichage : on coupe la forêt parcelle par parcelle pour agrandir le village.
 import * as THREE from 'three';
 import { heightAt, pickTerrain } from './world/terrain.js';
-import { ECON } from './config.js';
+import { ECON, UNLOCK } from './config.js';
 import { fmtMoney } from './util.js';
 import { sfx } from './audio.js';
 
@@ -31,16 +31,18 @@ function covered(R, key) {
   for (let p = 0; p <= 4; p++) for (let q = 0; q <= 4; q++) if (!inside(R, a + 0.5 + ((c - a - 1) * p) / 4, b + 0.5 + ((d - b - 1) * q) / 4)) return false;
   return true;
 }
+let tiles = null;
 export function allTiles() {
+  if (tiles) return tiles;
   const out = [];
   for (let j = J0; j <= J1; j++) for (let i = I0; i <= I1; i++) { const k = tileKey(i, j); if (buildable(k)) out.push(k); }
-  return out;
+  return (tiles = out);
 }
 const around = (key) => { const [i, j] = ij(key); return [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]].filter(([a, b]) => a >= I0 && a <= I1 && b >= J0 && b <= J1).map(([a, b]) => tileKey(a, b)); };
 
 /** parcelles que l'on peut défricher maintenant (picked : déjà choisies, comptent comme acquises) */
 export function freeTiles(game, picked = new Set()) {
-  const R = game.townRects(), out = new Set();
+  const R = game.town().rects, out = new Set();
   const mine = new Map();
   const own = (k) => { if (!mine.has(k)) mine.set(k, picked.has(k) || !!game.state.clear[k]); return mine.get(k); };
   for (const k of allTiles()) {
@@ -56,7 +58,7 @@ function touches(R, key) {
 }
 /** parcelles à défricher pour bâtir dans cette emprise : liste, [] si rien à faire, null si impossible */
 export function tilesFor(game, x0, z0, x1, z1) {
-  const R = game.townRects(), need = new Set();
+  const R = game.town().rects, need = new Set();
   for (let p = 0; p <= 6; p++) for (let q = 0; q <= 6; q++) {
     const x = x0 + ((x1 - x0) * p) / 6, z = z0 + ((z1 - z0) * q) / 6;
     if (inside(R, x, z)) continue;
@@ -117,6 +119,7 @@ export class ClearTool {
   get active() { return !!this.mode; }
 
   start() {
+    if (!this.g.can('axe')) { sfx('error'); this.g.toast(`Couper la forêt se débloque au niveau ${UNLOCK.tool.axe}`, '🔒', 'bad'); return; }
     this.back = this.hud.keepNav();
     this.hud.place?.stop();
     this.hud.draw?.stop();

@@ -27,6 +27,17 @@ function pineGeometry(variant) {
   return cb.build();
 }
 
+/** arbre vu de loin : une vingtaine de triangles */
+function farPine(variant) {
+  const cb = new ColorBuilder();
+  const g1 = variant ? THEME.pines[2] : THEME.pines[0], g2 = variant ? THEME.pines[3] : THEME.pines[1];
+  const r = variant ? 1.9 : 2.3, H = variant ? 6.2 : 5.9;
+  cb.add(new THREE.ConeGeometry(r, H * 0.62, 5, 1, true), g1, { y: 1 + H * 0.31 });
+  cb.add(new THREE.ConeGeometry(r * 0.68, H * 0.5, 5, 1, true), g2, { y: 1 + H * 0.66, ry: 0.5 });
+  cb.add(new THREE.ConeGeometry(r * 0.46, H * 0.24, 4, 1, true), '#f2f6fb', { y: 1 + H * 0.84 });
+  return cb.build();
+}
+
 function rockGeometry() {
   const g = new THREE.DodecahedronGeometry(1, 0);
   const p = g.attributes.position;
@@ -77,6 +88,7 @@ export class Nature {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
     this.mat = mat;
     this.geos = geos;
+    this.far = [farPine(0), farPine(1)];
     this.meshes = [];
     this._addTrees(items, true);
 
@@ -119,6 +131,15 @@ export class Nature {
       });
       m.instanceMatrix.needsUpdate = true;
       m.computeBoundingSphere();
+      // même tampon de positions, modèle simplifié pour les blocs éloignés
+      const f = new THREE.InstancedMesh(this.far[list[0].v], this.mat, list.length);
+      f.instanceMatrix = m.instanceMatrix;
+      f.boundingSphere = m.boundingSphere;
+      f.castShadow = !LIGHT;
+      f.receiveShadow = false;
+      f.visible = false;
+      m.userData.far = f;
+      this.scene.add(f);
       if (!instant) for (const it of list) if (!it.hidden) { it.grow = -Math.random() * 1.2; this._setMatrix(it, 0); }
       this.scene.add(m);
       this.meshes.push(m);
@@ -175,6 +196,16 @@ export class Nature {
     for (const r of this.rocks) if (!r.gone && test(r.x, r.z)) { r.gone = true; r.mesh.setMatrixAt(r.index, zero); r.mesh.instanceMatrix.needsUpdate = true; }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
     this._stumpMesh();
+  }
+  /** rochers posés sur une piste */
+  dropRocks(test) {
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const r of this.rocks) {
+      if (r.gone || !test(r.x, r.z, r.s)) continue;
+      r.gone = true;
+      r.mesh.setMatrixAt(r.index, zero);
+      r.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
   dropStumps(test) {
     const n = this.stumps.length;
@@ -264,6 +295,18 @@ export class Nature {
     it.mesh.setMatrixAt(it.index, m4);
   }
 
+  /** le sol a bougé : arbres et souches se reposent dessus */
+  ground(test) {
+    const touched = new Set();
+    for (const it of this.trees) {
+      if (!test(it.x, it.z)) continue;
+      it.y = heightAt(it.x, it.z);
+      if (!it.hidden) { this._setMatrix(it, it.s); touched.add(it.mesh); }
+    }
+    for (const m of touched) m.instanceMatrix.needsUpdate = true;
+    if (this.stumps.length) this._stumpMesh();
+  }
+
   _setMatrix(it, s) {
     const m4 = this._m4 || (this._m4 = new THREE.Matrix4());
     const q = this._q || (this._q = new THREE.Quaternion());
@@ -282,6 +325,21 @@ export class Nature {
       }
     }
     if (instant) for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+  }
+
+  /** détail selon la distance à la caméra */
+  lod(cam, dt) {
+    this.lt = (this.lt || 0) - dt;
+    if (this.lt > 0) return;
+    this.lt = 0.25;
+    for (const m of this.meshes) {
+      const b = m.boundingSphere, d = cam.distanceTo(b.center) - b.radius;
+      const far = d > (LIGHT ? 150 : 320) + (m.userData.isFar ? -18 : 0);
+      if (far === !!m.userData.isFar) continue;
+      m.userData.isFar = far;
+      m.visible = !far;
+      m.userData.far.visible = far;
+    }
   }
 
   update(dt) {

@@ -1,6 +1,6 @@
 // Menus complémentaires du HUD : fiches détaillées, options, carte du monde, talents, publicité, défis, terrain et décor.
 import * as THREE from 'three';
-import { SLOPES, LIFTS, MASSIFS, BUILDINGS, PLOTS, CATS, DISTRICTS, DIFF, ECON, THEME, gx, lv, diffOf, xpFor } from '../config.js';
+import { SLOPES, LIFTS, MASSIFS, BUILDINGS, PLOTS, CATS, DIFF, ECON, THEME, gx, lv, diffOf, xpFor } from '../config.js';
 import { STATIONS, ORDER } from '../stations.js';
 import { meta, saveMeta, TALENTS, BRANCHES, talent, talentCost, talentOpen, talentNeed, buyTalent } from '../meta.js';
 import { CAMPAIGNS, questDef } from '../progress.js';
@@ -123,22 +123,6 @@ const METHODS = {
     if (gain < 1) return '';
     const d = Math.ceil(i.upCost / gain);
     return kv('Rentabilisé en', d > 99 ? 'plus de 99 jours' : `environ ${d} jour${d > 1 ? 's' : ''}`);
-  },
-
-  _fillDistricts(body) {
-    const g = this.g;
-    body.insertAdjacentHTML('beforeend', '<div class="sec">🏘️ La ville</div>');
-    for (const id in DISTRICTS) {
-      const i = g.districtInfo(id), D = i.def;
-      const c = document.createElement('button');
-      c.className = 'card massif' + (i.own ? ' own' : i.reqOk ? '' : ' locked');
-      c.innerHTML = `<span class="ico">${D.icon}</span><span class="txt"><b>${esc(D.name)}</b><p>${esc(i.own || i.reqOk ? D.desc : 'Nécessite : ' + i.need)}</p>${!i.own && i.reqOk ? `<span class="tag">+${D.appeal} attractivité</span>` : ''}</span>${i.own ? '<span class="price done">✔ À toi</span>' : `<span class="price num ${i.reqOk && g.state.money >= i.cost ? '' : 'no'}">${i.reqOk ? fmtMoney(i.cost) : '🔒'}</span>`}`;
-      c.addEventListener('click', () => {
-        sfx('click');
-        if (i.own) { this.closeSheet(); this.rig.flyTo(new THREE.Vector3(D.view[0], 4, D.view[1]), 190, { az: 0.1, polar: 0.95, time: 1.2 }); } else g.buyDistrict(id);
-      });
-      body.append(c);
-    }
   },
 
   /** enchaîner plusieurs décorations */

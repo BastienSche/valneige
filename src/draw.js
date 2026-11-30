@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { LIFTS, SLOPES, STYLES, DIFF, LIFT_KITS, MASSIFS, lv } from './config.js';
+import { LIFTS, SLOPES, STYLES, DIFF, LIFT_KITS, MASSIFS, UNLOCK, lv, diffOf } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
 import { GroundPath, ribbonGeometry } from './world/paths.js';
-import { smoothRun } from './world/router.js';
-import { fmtMoney, clamp } from './util.js';
+import { smoothRun, floodRun, escapes } from './world/router.js';
+import { fmtMoney, fmtShort, clamp } from './util.js';
 import { sfx } from './audio.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const GREY = new THREE.Color('#5d6675');
 const GRADE_COL = [[0.3, '#39d66b'], [0.47, '#3d8bff'], [0.62, '#ff4747'], [0.8, '#2a2d38'], [9, '#a32cf0']].map(([g, c]) => [g, new THREE.Color(c)]);
 
 /** Outil de tracé : pistes dessinées au doigt, remontées posées en deux touches. */
@@ -35,32 +36,297 @@ export class DrawTool {
   get active() { return !!this.mode; }
 
   // ────────── ouverture ──────────
+  /**
+   * Tracé guidé : on choisit un sommet, puis une piste proposée ou des zones à toucher.
+   * Le dessin au doigt reste disponible (✏️).
+   */
   startSlope(liftId = null) {
+    if (this._locked()) return;
     this._enter('slope');
     this.style = 'classic';
     this.width = 12;
-    this.pts = [];
-    this.lift = null;
-    this.to = null;
-    this.join = null;
-    this.finished = false;
+    this.free = false;
+    this._reset();
     this.name = this.g.pisteName();
     const built = Object.values(this.g.world.lifts).filter((l) => l.built);
-    const focus = liftId ? this.g.world.lifts[liftId] : built.length === 1 ? built[0] : null;
     for (const l of built) this._ring(l.top, '#ffd23a', l.id);
     this._finishLine();
     for (const h of this.g.world.hubs()) this._hubGoal(h);
-    this.focus = focus;
-    if (focus) {
-      const mid = focus.base.clone().lerp(focus.top, 0.5);
-      this._view(mid, Math.max(150, focus.flatLen * 1.5));
-    } else this._viewArea(this._area());
+    const l = liftId && this.g.world.lifts[liftId]?.built ? this.g.world.lifts[liftId] : built.length === 1 ? built[0] : null;
+    if (l) this._summit(l);
+    else { this._viewArea(this._area()); this._ui(); }
+  }
+
+  _reset() {
+    this.pts = [];
+    this.marks = [];
+    this.lift = this.to = this.join = this.fl = this.esc = null;
+    this.dead = false;
+    this.finished = false;
+    this.sugg = [];
+    this.joinOpt = null;
+    this._sg = (this._sg || 0) + 1;
+    this._dropLines();
+    this._wipeZones();
+  }
+
+  /** sommet choisi : propositions et zones atteignables */
+  _summit(l) {
+    this._reset();
+    this.lift = l;
+    // on part du côté qui descend
+    let best = null;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, x = l.top.x + Math.cos(a) * 9, z = l.top.z + Math.sin(a) * 9;
+      if (!this.g.world.inDomain(x, z)) continue;
+      const y = heightAt(x, z) + heightAt(l.top.x + Math.cos(a) * 24, l.top.z + Math.sin(a) * 24);
+      if (!best || y < best.y) best = { y, x, z };
+    }
+    const q = best || { x: l.top.x - l.dir.x * 7, z: l.top.z - l.dir.z * 7 };
+    this.pts = [new THREE.Vector3(q.x, heightAt(q.x, q.z), q.z)];
+    this._view(new THREE.Vector3(l.top.x * 0.9, l.top.y * 0.7, Math.min(30, l.top.z + 85)), clamp(l.top.y * 1.5, 250, 420));
+    this._flood();
+    this._suggest();
+    this._touchMode();
     this._ui();
   }
 
+  _touchMode() {
+    const c = this.rig.c, f = this.mode === 'slope' && this.free && !this.finished;
+    c.touches.ONE = f ? -1 : this._old.one;
+    c.mouseButtons.LEFT = f ? -1 : this._old.left;
+    c.mouseButtons.MIDDLE = f ? THREE.MOUSE.PAN : this._old.mid;
+  }
+
+  /** toutes les descentes possibles depuis le bout du tracé */
+  _flood() {
+    const p = this.pts[this.pts.length - 1], W = this.g.world;
+    const top = this.lift.top;
+    this.fl = floodRun(p.x, p.z, (x, z) => W.skiable(x, z, top), W.runExtra(0), { grade: 0.6, stiff: 5 });
+    if (!this.esc) {
+      const tops = Object.values(W.lifts).filter((l) => l.built && l.def.massif && l !== this.lift).map((l) => l.top);
+      this.esc = escapes((x, z) => W.skiable(x, z, top), (x, z) => (z >= 34 && x > -148 && x < 160) || tops.some((t) => Math.hypot(t.x - x, t.z - z) < 14));
+    }
+    this.dead = !this.esc[this.fl.start];
+    this._slopeZones();
+  }
+
+  /** zones atteignables, colorées selon la difficulté obtenue */
+  _slopeZones() {
+    this._wipeZones();
+    if (!this.fl || this.finished || this.free) return;
+    const pos = [], col = [], C = {}, st = this.fl.C, h = st * 0.47;
+    for (const d in DIFF) C[d] = new THREE.Color(d === 'black' ? '#3a4358' : DIFF[d].color);
+    let f0 = 0;
+    for (let i = 1; i < this.pts.length; i++) f0 += Math.hypot(this.pts[i].x - this.pts[i - 1].x, this.pts[i].z - this.pts[i - 1].z);
+    const y0 = this.pts[0].y;
+    this.fl.each((k, x, z) => {
+      if (z > 40.5) return;
+      const y = heightAt(x, z), fl = f0 + this.fl.flat(k);
+      if (fl < 16) return;
+      const good = this.esc[k], c = good ? C[diffOf(y0 - y, fl)] : GREY;
+      const q = [[-h, -h], [h, -h], [-h, h], [h, h]].map(([u, v]) => [x + u, heightAt(x + u, z + v) + 0.9, z + v]);
+      for (const n of [0, 2, 1, 1, 2, 3]) { pos.push(...q[n]); col.push(c.r, c.g, c.b, good ? 0.46 : 0.2); }
+    });
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
+    m.renderOrder = 3;
+    this.zone.add(m);
+    this.zoneMat = m.material;
+  }
+
+  // ────────── pistes proposées ──────────
+  /** arrivées possibles d'une carte de descentes : village, plateaux, sommets plus bas */
+  _goals(f) {
+    const out = [], W = this.g.world;
+    let v = -1;
+    f.each((k, x, z) => { if (z >= 34 && x > -140 && x < 155 && (v < 0 || f.dist[k] < f.dist[v])) v = k; });
+    if (v >= 0) out.push({ k: v, to: null, label: 'Village', icon: '🏘️' });
+    for (const l of Object.values(W.lifts)) {
+      if (!l.built || l === this.lift || !l.def.massif) continue;
+      let b = -1, bd = 16;
+      f.each((k, x, z) => { const d = Math.hypot(x - l.top.x, z - l.top.z); if (d < bd) { bd = d; b = k; } });
+      if (b >= 0 && f.drop(b) > 10) out.push({ k: b, to: { lift: l.id }, label: MASSIFS[l.def.massif].name, icon: MASSIFS[l.def.massif].icon });
+    }
+    return out;
+  }
+
+  /** quelques tracés tout prêts, du plus facile au plus raide */
+  _suggest() {
+    const id = ++this._sg, p = this.pts[0], W = this.g.world, base = W.runExtra(0);
+    const V = [[0.25, 46, 0.5], [0.4, 16, 1.1], [0.56, 7, 0.8], [3, 0, 0], [0.33, 26, 1.6]];
+    let n = 0;
+    this.busy = true;
+    const step = () => {
+      if (id !== this._sg || this.mode !== 'slope' || this.finished) return;
+      const [grade, stiff, w] = V[n], ph = n * 2.4;
+      const f = floodRun(p.x, p.z, (x, z) => W.skiable(x, z, this.lift.top), (x, z) => base(x, z) + w * (Math.sin(x * 0.03 + ph) * Math.sin(z * 0.026 + ph * 1.7) + 1), { grade, stiff, cliff: grade > 1 ? 1.5 : 1.15 });
+      for (const g of this._goals(f)) {
+        const pts = [p.clone(), ...f.path(g.k).slice(1).map(([x, z]) => new THREE.Vector3(x, heightAt(x, z), z))];
+        if (pts.length < 6) continue;
+        if (!g.to) pts[pts.length - 1].z = 38;
+        const path = new GroundPath(smoothRun(pts.map((q) => [q.x, q.z])), 2.5);
+        const q = this.g.slopeQuote(path, this.style);
+        if (this.sugg.some((o) => o.label === g.label && o.q.diff === q.diff && Math.abs(o.q.length - q.length) < q.length * 0.14)) continue;
+        this.sugg.push({ ...g, pts, path, q });
+      }
+      const R = ['green', 'blue', 'red', 'black', 'extreme'];
+      this.sugg.sort((a, b) => R.indexOf(a.q.diff) - R.indexOf(b.q.diff) || a.q.length - b.q.length);
+      this.busy = ++n < V.length;
+      this._lines();
+      this._chips();
+      if (this.busy) setTimeout(step, 30);
+    };
+    setTimeout(step, 60);
+  }
+
+  _lines() {
+    this._dropLines();
+    if (this.finished || this.pts.length > 1) return;
+    for (const o of this.sugg) {
+      const m = new THREE.Mesh(ribbonGeometry(o.path, 6, { across: 2, yOff: 1.4 }), new THREE.MeshBasicMaterial({ color: o.q.diff === 'black' ? '#10151f' : DIFF[o.q.diff].color, transparent: true, opacity: 0.95, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -16 }));
+      m.renderOrder = 5;
+      this.group.add(m);
+      this.lines.push(m);
+    }
+  }
+  _dropLines() {
+    for (const m of this.lines || []) { this.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    this.lines = [];
+  }
+
+  _use(o) {
+    sfx('click');
+    this.marks = [];
+    this.pts = o.pts.map((q) => q.clone());
+    this._complete(o.to);
+  }
+
+  /** étiquettes à toucher : sommets, pistes proposées, piste à rejoindre */
+  _chips() {
+    const box = this.el.querySelector('.dchips');
+    if (!box) return;
+    if (!this.lift) {
+      const L = Object.values(this.g.world.lifts).filter((l) => l.built).sort((a, b) => b.top.y - a.top.y);
+      box.innerHTML = L.map((l) => `<button data-l="${l.id}"><b>⛳ ${esc(l.def.name)}</b><small>${Math.round(1000 + l.top.y * 5)} m</small></button>`).join('');
+      box.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this._summit(this.g.world.lifts[b.dataset.l]); }));
+      return;
+    }
+    const far = this.pts.length > 1;
+    box.innerHTML = `${this.joinOpt ? `<button class="join" data-j><b>🔀 Rejoindre</b><small>${esc(this.joinOpt.s.def.name)}</small></button>` : ''}${far ? '' : this.sugg.map((o, k) => `<button data-g="${k}" style="--c:${DIFF[o.q.diff].color}"><b><i></i>${DIFF[o.q.diff].label}</b><small>${o.icon} ${Math.round(o.q.length * 6)} m · ${fmtShort(o.q.cost)}</small></button>`).join('')}${this.busy && !far ? '<span class="wait">recherche…</span>' : ''}${!far && !this.busy && !this.sugg.length ? '<span class="wait">Pas de descente directe : touche une zone colorée</span>' : ''}`;
+    box.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => this._use(this.sugg[+b.dataset.g])));
+    box.querySelector('[data-j]')?.addEventListener('click', () => { sfx('click'); this._joinNow(); });
+  }
+
+  /** toucher en mode guidé */
+  _slopeTap(e) {
+    if (this.finished) return;
+    const v = new THREE.Vector3();
+    const near = (p, px) => { v.copy(p).project(this.cam); return v.z < 1 && Math.hypot((v.x * 0.5 + 0.5) * window.innerWidth - e.clientX, (-v.y * 0.5 + 0.5) * window.innerHeight - e.clientY) < px; };
+    if (!this.lift) {
+      const r = this.rings.find((x) => near(x.p, 46) || near(x.m.position, 46));
+      if (!r) { this._hint('Choisis un sommet ⛳ : sur la carte ou dans la liste', true); return; }
+      sfx('click');
+      this._summit(this.g.world.lifts[r.id]);
+      return;
+    }
+    const p = this._pick(e);
+    if (!p) return;
+    // une piste proposée
+    if (this.pts.length === 1) {
+      let b = null;
+      for (const o of this.sugg) { const d = o.path.distanceTo(p.x, p.z); if (d < 9 && (!b || d < b.d)) b = { d, o }; }
+      if (b) { this._use(b.o); return; }
+    }
+    // un sommet ou un plateau plus bas
+    for (const l of Object.values(this.g.world.lifts)) {
+      if (!l.built || l === this.lift || l.top.y > this.pts[0].y - 4) continue;
+      if (Math.hypot(l.top.x - p.x, l.top.z - p.z) < (l.def.massif ? 24 : 12) && this._go(l.top.x, l.top.z, 24)) { this._complete({ lift: l.id }); this._hint('Arrivée : sommet de ' + l.def.name); return; }
+    }
+    // le village
+    if (p.z > 28) {
+      let k = -1, bd = 1e9;
+      this.fl.each((c, x, z) => { if (z < 34 || x < -148 || x > 160) return; const d = Math.abs(x - p.x); if (d < bd) { bd = d; k = c; } });
+      if (k >= 0) { this._append(k); this._complete(); return; }
+    }
+    if (!this._go(p.x, p.z, 45)) { this._hint('⛔ Il faudrait remonter : touche une zone colorée', true); return; }
+    sfx('click');
+    const l = this.pts[this.pts.length - 1];
+    if (l.z > 33 && l.x > -148 && l.x < 160) { this._complete(); return; }
+    const hub = this._hubAt(l);
+    if (hub) { this._complete(hub); return; }
+    this.joinOpt = this._joinable();
+    this._dropLines();
+    this._lr = 0;
+    this._refresh();
+    this._flood();
+    this._follow();
+    this._ui();
+  }
+
+  /** amène le tracé à la case atteignable la plus proche ; faux s'il n'y en a pas */
+  _go(x, z, r) {
+    const f = this.fl;
+    let k = f.cell(x, z);
+    if (!f.reach(k)) { let bd = r; k = -1; f.each((c, a, b) => { const d = Math.hypot(a - x, b - z); if (d < bd) { bd = d; k = c; } }); }
+    if (k < 0 || k === f.start) return false;
+    this._append(k);
+    return true;
+  }
+  _append(k) {
+    this.marks.push(this.pts.length);
+    for (const [x, z] of this.fl.path(k).slice(1)) this.pts.push(new THREE.Vector3(x, heightAt(x, z), z));
+  }
+
+  /** piste existante au bout du tracé, que l'on peut rejoindre */
+  _joinable() {
+    const q = this.pts[this.pts.length - 1];
+    let best = null;
+    for (const s of Object.values(this.g.world.slopes)) {
+      if (!s.built) continue;
+      const n = s.path.nearest(q.x, q.z);
+      if (n.dist < s.def.width / 2 + 10 && n.d < s.length - 18 && (!best || n.dist < best.dist)) best = { ...n, s };
+    }
+    if (!best) return null;
+    best.p = best.s.path.sample(best.d, 0, new THREE.Vector3());
+    return best.p.y > q.y + 2 ? null : best;
+  }
+  _joinNow() {
+    const b = this.joinOpt;
+    if (!b) return;
+    this.pts.push(b.p);
+    this.join = { slope: b.s.id, d: +b.d.toFixed(1) };
+    this._complete({ join: true });
+    this._hint('Rejoint ' + b.s.def.name);
+  }
+
+  /** la caméra suit le bout du tracé */
+  _follow() {
+    const l = this.pts[this.pts.length - 1];
+    this._view(new THREE.Vector3(l.x, l.y * 0.85, Math.min(30, l.z + 45)), clamp(this.rig.distance / (window.innerHeight > window.innerWidth ? 1.15 : 0.85), 190, 330));
+  }
+  /** vue d'ensemble du tracé terminé */
+  _overview() {
+    const b = new THREE.Box3().setFromPoints(this.pts), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+    this._view(c, clamp(Math.max(s.x, s.z) * 1.05 + 70, 160, 620));
+  }
+
+  /** tracer se débloque avec le niveau */
+  _locked() {
+    const n = UNLOCK.tool.draw;
+    if (this.g.lvlAll() >= n) return false;
+    sfx('error');
+    this.g.toast(`Le tracé se débloque au niveau ${n}`, '🔒', 'bad');
+    return true;
+  }
+
   startLift() {
+    if (this._locked()) return;
     this._enter('lift');
-    this.type = this.g.state.lifts.telesiege ? 'telesiege' : 'teleski';
+    this.type = this.g.state.lifts.telesiege && this.g.lvlAll() >= UNLOCK.kit.telesiege ? 'telesiege' : 'teleski';
     this.a = this.b = null;
     this.from = null;
     const ar = this._area();
@@ -211,11 +477,6 @@ export class DrawTool {
     this.el.style.display = '';
     const c = this.rig.c;
     this._old = { one: c.touches.ONE, two: c.touches.TWO, left: c.mouseButtons.LEFT, mid: c.mouseButtons.MIDDLE };
-    if (mode === 'slope') {
-      c.touches.ONE = -1;
-      c.mouseButtons.LEFT = -1;
-      c.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
-    }
     c.touches.TWO = THREE.TOUCH.DOLLY_PAN;
     this.rig.drawing = true;
     if (this.hud.land) this.rig.shiftXTo = 0.2;
@@ -297,17 +558,20 @@ export class DrawTool {
     this.dragging = false;
     this.d0 = { x: e.clientX, y: e.clientY };
     if (this.ptrs.size > 1 || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    if (this.mode !== 'slope' || this.finished) return;
+    if (this.mode !== 'slope' || this.finished || !this.free) return;
+    this.px = e.clientX;
+    this.py = e.clientY;
     const p = this._pick(e);
     if (!p) return;
     if (!this.pts.length) {
-      let best = null, bd = 32;
+      let best = null, bd = 60;
       for (const l of Object.values(this.g.world.lifts)) {
         if (!l.built) continue;
         const d = Math.hypot(l.top.x - p.x, l.top.z - p.z);
         if (d < bd) { bd = d; best = l; }
       }
       if (!best) { this._hint('Pars d’un sommet ⛳ (cercle doré)', true); return; }
+      this._dropLines();
       this.lift = best;
       const dir = new THREE.Vector3(p.x - best.top.x, 0, p.z - best.top.z);
       if (dir.lengthSq() < 1) dir.copy(best.dir).multiplyScalar(-1);
@@ -319,7 +583,7 @@ export class DrawTool {
       this.dragging = true;
     } else {
       const l = this.pts[this.pts.length - 1];
-      if (Math.hypot(l.x - p.x, l.z - p.z) < 34) this.dragging = true;
+      if (Math.hypot(l.x - p.x, l.z - p.z) < 75) { this.dragging = true; this.marks.push(this.pts.length); }
       else this._hint('Reprends le tracé depuis son extrémité', true);
     }
     this._ui();
@@ -329,6 +593,8 @@ export class DrawTool {
     if (!this.mode) return;
     if (this.mode === 'lift') { if (e.pointerType === 'mouse') this._liftHover(e); return; }
     if (!this.dragging || this.ptrs.size > 1 || this.finished) return;
+    this.px = e.clientX;
+    this.py = e.clientY;
     const p = this._pick(e);
     if (p) this._extend(p);
   }
@@ -343,9 +609,13 @@ export class DrawTool {
     for (let k = 1; k <= n; k++) {
       const x = last.x + (dx * k) / n, z = Math.min(40, last.z + (dz * k) / n);
       if (!this.g.world.inDomain(x, z)) { this._hint('⛔ Hors de ton domaine', true); break; }
+      if (!this.g.world.skiable(x, z, this.lift.top)) { this._hint('⛔ Un bâtiment est prévu ici', true); break; }
       const q = new THREE.Vector3(x, heightAt(x, z), z);
-      const prev = this.pts[this.pts.length - 1];
-      if (q.y > prev.y + 0.9) { this._hint('⛔ Ça monte ! Une piste descend 😉', true); break; }
+      { const u = this.pts[this.pts.length - 1], run = Math.hypot(u.x - x, u.z - z) || 1; if ((u.y - q.y) / run > 1.6) { this._hint('⛔ Falaise ! Contourne-la', true); break; } }
+      // les petites bosses passent : la dameuse s'en charge
+      let low = Infinity;
+      for (let i = Math.max(0, this.pts.length - 14); i < this.pts.length; i++) low = Math.min(low, this.pts[i].y);
+      if (q.y > low + 4.5) { this._hint('⛔ Ça monte ! Une piste descend 😉', true); break; }
       this.pts.push(q);
       if (q.z > 36.5 && q.x > -150 && q.x < 165) { this._complete(); return; }
       const hub = this._hubAt(q);
@@ -369,27 +639,18 @@ export class DrawTool {
       this._hint('Arrivée : sommet de ' + l.def.name);
       return;
     }
-    let best = null;
-    for (const s of Object.values(W.slopes)) {
-      if (!s.built) continue;
-      const n = s.path.nearest(q.x, q.z);
-      if (n.dist < s.def.width / 2 + 5 && n.d < s.length - 18 && (!best || n.dist < best.dist)) best = { ...n, s };
-    }
-    if (!best) return;
-    const p = best.s.path.sample(best.d, 0, new THREE.Vector3());
-    if (p.y > q.y + 2) return;
-    this.pts.push(p);
-    this.join = { slope: best.s.id, d: +best.d.toFixed(1) };
-    this._complete({ join: true });
-    this._hint('Rejoint ' + best.s.def.name);
+    this.joinOpt = this._joinable();
   }
 
   _up(e, ev) {
     if (!this.mode) return;
     this.ptrs.delete(e.pointerId);
     this.dragging = false;
-    if (this.mode === 'slope') {
+    if (this.mode === 'slope' && !this.free) {
+      if (ev === 'pointerup' && this.ptrs.size === 0 && this.d0 && Math.hypot(e.clientX - this.d0.x, e.clientY - this.d0.y) < 12) this._slopeTap(e);
+    } else if (this.mode === 'slope') {
       if (!this.finished && this.pts.length > 6) this._tryJoin();
+      if (!this.finished && this.pts.length > 1) this._flood();
       this._lr = 0;
       this._refresh();
       this._ui();
@@ -397,21 +658,30 @@ export class DrawTool {
   }
 
   // ────────── piste ──────────
-  /** termine automatiquement par la ligne de plus grande pente */
+  /** termine tout seul : le village, sinon un plateau, sinon la piste la plus proche */
   auto() {
     if (!this.pts.length) {
-      const l = this.focus || this.g.world.lifts['l' + this._area()] || Object.values(this.g.world.lifts).find((x) => x.built);
-      this.lift = l;
-      this.pts.push(l.top.clone().addScaledVector(l.dir, -7));
-      this.pts[0].y = heightAt(this.pts[0].x, this.pts[0].z);
+      const l = this.g.world.lifts['l' + this._area()] || Object.values(this.g.world.lifts).filter((x) => x.built).sort((a, b) => b.top.y - a.top.y)[0];
+      this._summit(l);
     }
-    const p = this.pts[this.pts.length - 1];
-    // depuis un plateau on y revient ; sinon, direction le village
-    const to = this.lift.def.from && LIFTS[this.lift.def.from]?.massif ? this.lift.def.from : this.lift.def.massif && MASSIFS[this.lift.def.massif].to || null;
-    const run = this.g.world.findDescent(p.x, p.z, { to, wander: 0.9 });
-    if (!run) { this._hint('Pas de descente possible d’ici', true); return; }
-    for (const [x, z] of run.slice(1)) this.pts.push(new THREE.Vector3(x, heightAt(x, z), z));
-    this._complete(to ? this.g.world.hubs().find((h) => h.lift === to) : null);
+    if (!this.fl) this._flood();
+    const G = this._goals(this.fl), g = G[0];
+    if (g) { this._append(g.k); this._complete(g.to); return; }
+    // aucune arrivée directe : on rejoint une piste existante
+    let best = null;
+    for (const s of Object.values(this.g.world.slopes)) {
+      if (!s.built) continue;
+      for (let i = 4; i < s.path.n; i += 4) {
+        if (s.path.cum[i] > s.length - 20) break;
+        const k = this.fl.cell(s.path.x[i], s.path.z[i]);
+        if (this.fl.reach(k) && this.fl.flat(k) > 20 && (!best || this.fl.dist[k] < best.d)) best = { d: this.fl.dist[k], k };
+      }
+    }
+    if (!best) { this._hint('Pas de descente possible d’ici', true); return; }
+    this._append(best.k);
+    this.joinOpt = this._joinable();
+    if (this.joinOpt) this._joinNow();
+    else { this._lr = 0; this._refresh(); this._ui(); }
   }
 
   _complete(hub = null) {
@@ -422,16 +692,46 @@ export class DrawTool {
     const l = this.pts[this.pts.length - 1];
     if (!hub) l.z = 38;
     l.y = heightAt(l.x, l.z);
+    this.joinOpt = null;
+    this._sg++;
+    this._dropLines();
+    this._wipeZones();
+    this._touchMode();
     sfx('win');
+    this._lr = 0;
     this._refresh();
+    this._ui();
+    this._overview();
+  }
+
+  /** guidé ↔ dessin au doigt */
+  _toggle() {
+    this.free = !this.free;
+    this._touchMode();
+    if (this.free) { this._dropLines(); this._wipeZones(); } else if (this.lift) { this._flood(); if (this.pts.length === 1) { this.sugg.length ? this._lines() : this._suggest(); } }
     this._ui();
   }
 
   undo() {
-    if (this.finished) { this.finished = false; this.to = this.join = null; }
-    this.pts.length = Math.max(0, this.pts.length - Math.max(6, Math.floor(this.pts.length * 0.25)));
-    if (this.pts.length < 2) { this.pts = []; this.lift = null; }
+    this.joinOpt = null;
+    if (!this.lift) return;
+    if (this.pts.length < 2) { // on change de sommet
+      const l = this.lift;
+      this._reset();
+      this._view(new THREE.Vector3(l.top.x * 0.6, l.top.y * 0.5, l.top.z * 0.6), 430);
+      this._touchMode();
+      this._ui();
+      return;
+    }
+    this.finished = false;
+    this.to = this.join = null;
+    this.pts.length = Math.max(1, this.marks.length ? this.marks.pop() : 1);
+    this._touchMode();
+    this._lr = 0;
     this._refresh();
+    this._flood();
+    if (this.pts.length === 1 && !this.free) { this.sugg.length ? (this._lines(), this.busy = false) : this._suggest(); }
+    this._follow();
     this._ui();
   }
 
@@ -609,29 +909,29 @@ export class DrawTool {
     if (!h || !this.mode) return;
     h.textContent = this.mode === 'lift'
       ? !this.a ? '1. Le départ : touche une zone verte 🟢' : !this.b ? '2. L’arrivée : touche une zone verte 🟢' : this.lq?.err ? '⛔ ' + this.lq.err : 'Prêt à construire !'
-      : !this.pts.length ? 'Glisse d’un sommet ⛳ vers le bas' : this.finished ? 'Belle trace !' : 'Continue jusqu’à la ligne d’arrivée 🏁';
+      : this.finished ? 'Belle trace !' : this.free ? (this.pts.length < 2 ? 'Glisse d’un sommet ⛳ vers le bas' : 'Continue jusqu’à l’arrivée 🏁') : !this.lift ? '1. Choisis un sommet ⛳' : this.pts.length < 2 ? '2. Choisis une piste, ou touche une zone' : this.dead ? '⚠️ Cul-de-sac : reviens ↩︎ ou rejoins une piste 🔀' : 'Touche la suite, ou le village 🏁';
   }
 
   _ui() {
     const el = this.el;
     if (this.mode === 'slope') {
-      el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
-        <div class="dbot"><div class="dstat num"></div>
-          <div class="dstyles">${Object.entries(STYLES).map(([k, s]) => `<button data-s="${k}" class="${k === this.style ? 'on' : ''}">${s.icon}<small>${s.label}</small></button>`).join('')}</div>
-          ${this.finished ? `<div class="drow"><input class="field" maxlength="20" value="${esc(this.name)}" aria-label="Nom de la piste" enterkeyhint="done"/><div class="dw"><button data-w="-2" aria-label="Moins large">−</button><span class="num">${this.width * 2} m</span><button data-w="2" aria-label="Plus large">+</button></div></div>` : ''}
-          <div class="drow"><button class="gbtn blue" data-a="undo" ${this.pts.length ? '' : 'disabled'}>↩︎</button>
-          ${this.finished ? '<button class="gbtn green grow num" data-a="build"></button>' : '<button class="gbtn orange grow" data-a="auto">✨ Finir tout seul</button>'}</div></div>`;
-      el.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.style = b.dataset.s; this._lr = 0; this._refresh(); this._ui(); }));
+      el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this.lift ? '' : this._areas()}
+        <div class="dbot">${this.finished ? '<div class="dstat num"></div>' : '<div class="dstat num"></div><div class="dchips num"></div>'}
+          ${this.finished ? `<div class="dstyles">${Object.entries(STYLES).map(([k, s]) => { const n = UNLOCK.style[k] || 1, ok = this.g.lvlAll() >= n; return `<button data-s="${k}" class="${k === this.style ? 'on' : ok ? '' : 'lock'}">${ok ? s.icon : '🔒'}<small>${ok ? s.label : `Niv. ${n}`}</small></button>`; }).join('')}</div><div class="drow"><input class="field" maxlength="20" value="${esc(this.name)}" aria-label="Nom de la piste" enterkeyhint="done"/><div class="dw"><button data-w="-2" aria-label="Moins large">−</button><span class="num">${this.width * 2} m</span><button data-w="2" aria-label="Plus large">+</button></div></div>` : ''}
+          <div class="drow"><button class="gbtn blue" data-a="undo" aria-label="Revenir en arrière" ${this.lift ? '' : 'disabled'}>↩︎</button>
+          ${this.finished ? '<button class="gbtn green grow num" data-a="build"></button>' : `<button class="gbtn white" data-a="mode">${this.free ? '🧭 Guidé' : '✏️ Au doigt'}</button><button class="gbtn orange grow" data-a="auto">✨ Finir</button>`}</div></div>`;
+      el.querySelectorAll('[data-s]').forEach((b) => b.addEventListener('click', () => { if (b.classList.contains('lock')) { sfx('error'); return; } sfx('click'); this.style = b.dataset.s; this._lr = 0; this._refresh(); this._ui(); }));
       el.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.width = clamp(this.width + +b.dataset.w, 8, 18); this._lr = 0; this._refresh(); this._ui(); }));
       el.querySelector('input')?.addEventListener('input', (e) => { this.name = e.target.value.trim() || this.name; });
-      const act = { undo: () => this.undo(), auto: () => this.auto(), build: () => this.build() };
+      const act = { undo: () => this.undo(), auto: () => this.auto(), build: () => this.build(), mode: () => this._toggle() };
       el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { sfx('click'); act[b.dataset.a](); }));
+      this._chips();
     } else {
       el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
         <div class="dbot"><div class="dstat num"></div>
-          <div class="dstyles">${Object.entries(LIFT_KITS).map(([k, s]) => `<button data-t="${k}" class="${k === this.type ? 'on' : ''}">${s.icon}<small>${s.label}</small></button>`).join('')}</div>
+          <div class="dstyles">${Object.entries(LIFT_KITS).map(([k, s]) => { const n = UNLOCK.kit[k] || 1, ok = this.g.lvlAll() >= n; return `<button data-t="${k}" class="${k === this.type ? 'on' : ok ? '' : 'lock'}">${ok ? s.icon : '🔒'}<small>${ok ? s.label : `Niv. ${n}`}</small></button>`; }).join('')}</div>
           <div class="drow"><button class="gbtn blue" data-a="undo" ${this.a ? '' : 'disabled'}>↩︎</button><button class="gbtn green grow num" data-a="build" ${this.b && !this.lq?.err ? '' : 'disabled'}></button></div></div>`;
-      el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.type = b.dataset.t; this._liftPreview(this.b); this._zones(); this._ui(); }));
+      el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { if (b.classList.contains('lock')) { sfx('error'); return; } sfx('click'); this.type = b.dataset.t; this._liftPreview(this.b); this._zones(); this._ui(); }));
       el.querySelector('[data-a=undo]').addEventListener('click', () => { if (this.b) this.b = null; else this.a = null; this.lq = null; this._liftPreview(null); this._zones(); this._ui(); });
       el.querySelector('[data-a=build]').addEventListener('click', () => this.buildLift());
     }
@@ -647,7 +947,7 @@ export class DrawTool {
     const money = this.g.state.money;
     if (this.mode === 'slope') {
       const q = this.quote;
-      if (!q) { s.innerHTML = '<span>Choisis un style, puis trace ta piste</span>'; return; }
+      if (!q) { s.innerHTML = !this.lift ? '<span>Le sommet d’où partira la piste</span>' : this.free ? '<span>Deux doigts : bouger la carte</span>' : '<span class="lg"><i style="background:#39d66b"></i>facile<i style="background:#3d8bff"></i>moyen<i style="background:#ff4747"></i>difficile<i style="background:#3a4358"></i>expert</span>'; return; }
       s.innerHTML = `<b style="color:${DIFF[q.diff].color}">● ${DIFF[q.diff].label}</b><span>${Math.round(q.length * 6)} m</span><span>↘ ${Math.round(q.drop * 5)} m</span><span>💖 +${q.appeal}</span><b class="${money < q.cost ? 'badc' : ''}">${fmtMoney(q.cost)}</b>`;
       const b = this.el.querySelector('[data-a=build]');
       if (b) { b.textContent = `Ouvrir la piste · ${fmtMoney(q.cost)}`; b.disabled = money < q.cost; }
@@ -659,6 +959,15 @@ export class DrawTool {
       if (b) { b.textContent = this.b ? `Construire · ${fmtMoney(q.cost)}` : 'Construire'; b.disabled = !this.b || !!q?.err || money < (q?.cost || 0); }
       this._baseHint();
     }
+  }
+
+  /** position du doigt qui dessine, pour faire suivre la carte */
+  get finger() { return this.mode === 'slope' && this.free && this.dragging && this.ptrs.size === 1 ? { x: this.px, y: this.py } : null; }
+  onPan(q) {
+    if (this.mode === 'lift') { if (this.a && !this.b) this._liftHover({ clientX: q.x, clientY: q.y }); return; }
+    if (!this.finger) return;
+    const p = this._pick({ clientX: q.x, clientY: q.y });
+    if (p) this._extend(p);
   }
 
   update(dt, time) {
