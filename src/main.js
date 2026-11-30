@@ -60,7 +60,8 @@ function start() {
     hl.resize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     hud.resize();
   }
-  window.addEventListener('resize', resize);
+  // iOS annonce la nouvelle taille un peu après la rotation
+  window.addEventListener('resize', () => { resize(); setTimeout(resize, 250); });
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
   applyQuality();
   hud.onQuality = applyQuality;
@@ -139,13 +140,13 @@ function start() {
 
   rig.setBounds(world.bounds());
   // vue de départ : survol du sommet vers le village
-  const portrait = window.innerHeight > window.innerWidth;
-  const home = new THREE.Vector3(4, 14, portrait ? -46 : -14);
+  const port = () => window.innerHeight > window.innerWidth;
+  const home = () => new THREE.Vector3(4, 14, port() ? -46 : -14);
   rig.target.set(0, 130, -190);
   camera.position.set(170, 250, 40);
   camera.lookAt(rig.target);
-  rig.home = () => rig.flyTo(home, portrait ? 290 : 225, { az: 0.1, polar: 1.3, time: 1.4 });
-  rig.flyTo(home, portrait ? 290 : 225, { az: 0.1, polar: 1.3, time: 3.6 });
+  rig.home = (time = 1.4) => rig.flyTo(home(), port() ? 290 : 225, { az: 0.1, polar: 1.3, time });
+  rig.home(3.6);
 
   let last = performance.now();
   let slowT = 0;

@@ -4,6 +4,7 @@ import { MAT } from './world/materials.js';
 import { heightAt } from './world/terrain.js';
 import { rand, pick, clamp, angleLerp, fmtMoney, weightedPick } from './util.js';
 import { sfx } from './audio.js';
+import { talent } from './meta.js';
 
 const _t = new THREE.Vector3();
 
@@ -70,8 +71,9 @@ export class Extras {
       this.hud.flyCoins(p, 10);
       this.hud.banner('+' + fmtMoney(n), 'Cadeau ouvert', '🎁');
     } else if (kind === 'boost') {
-      G.state.boost = Math.min(120, G.state.boost + 45);
-      this.hud.banner('RECETTES ×2', 'Pendant 45 secondes', '⚡');
+      const sec = Math.round(45 * (1 + 0.25 * talent('fievre')));
+      G.state.boost = Math.min(sec * 3, G.state.boost + sec);
+      this.hud.banner('RECETTES ×2', `Pendant ${sec} secondes`, '⚡');
     } else if (kind === 'xp') {
       const n = 25 + G.state.level * 6;
       G.addXp(n);
@@ -156,7 +158,9 @@ export class Extras {
     y.tz = -60;
     sfx('roar');
     sfx('win');
-    const n = Math.round((this.g.fairPrice() * 26 + 150 * this.g.mult) / 10) * 10;
+    const n = Math.round(((this.g.fairPrice() * 26 + 150 * this.g.mult) * (1 + 0.6 * talent('yeti'))) / 10) * 10;
+    const yk = 0.6 * talent('yeti');
+    this.g._tg('yeti', (n * yk) / (1 + yk));
     this.g.earn('bonus', n);
     this.g.addXp(35);
     this.g.state.flags.yeti = true;

@@ -32,8 +32,9 @@ self.addEventListener('fetch', (e) => {
 
 export default defineConfig({
   base: './',
-  server: { host: true, port: 5173, allowedHosts: ['.local'] },
-  preview: { host: true, port: 4173, allowedHosts: ['.local'] },
+  // port fixe : la sauvegarde dépend de l'adresse, il ne faut jamais en changer en silence
+  server: { host: true, port: 5173, strictPort: true, allowedHosts: ['.local'], watch: { ignored: ['**/ios/**', '**/dist/**'] } },
+  preview: { host: true, port: 4173, strictPort: true, allowedHosts: ['.local'] },
   plugins: [offline()],
   build: { target: 'es2020', chunkSizeWarningLimit: 1500 },
 });

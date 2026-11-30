@@ -39,7 +39,7 @@ function ensure() {
   f.frequency.value = 420;
   f.Q.value = 0.6;
   wind = ctx.createGain();
-  wind.gain.value = 0.1;
+  wind.gain.value = 0.008;
   src.connect(f).connect(wind).connect(master);
   src.start();
   musicGain = ctx.createGain();
@@ -64,7 +64,7 @@ export function setSound(on) {
 }
 
 export function setWind(v) {
-  if (wind) wind.gain.setTargetAtTime(v, ctx.currentTime, 0.8);
+  if (wind) wind.gain.setTargetAtTime(v * 0.14, ctx.currentTime, 0.8);
 }
 
 function tone(freq, t0, dur, { type = 'sine', vol = 0.2, to = null, out = master } = {}) {

@@ -25,6 +25,10 @@ Dans Xcode, la première fois :
 Un compte gratuit signe l'app pour 7 jours ; TestFlight et l'App Store demandent le programme Apple Developer (payant).
 Après chaque changement du jeu : `npm run ios:sync`.
 
+## Compiler dans le cloud
+
+Sans Xcode : `gh workflow run ios.yml`, puis `gh run download` récupère l'app non signée (`.ipa`) et les captures d'un iPhone simulé.
+
 ## Code
 
 - `src/config.js` : prix, niveaux, bâtiments, remontées, pistes, massifs, quartiers, objectifs
@@ -36,5 +40,6 @@ Après chaque changement du jeu : `npm run ios:sync`.
 - `src/draw.js` : tracé des pistes et remontées ; `src/place.js` : placement des bâtiments
 - `src/ski.js` : mode « je skie » ; `src/hazards.js` : avalanches et volcan ; `src/extras.js` : cadeaux, Yéti
 - `src/native.js` : iPhone (vibrations, sauvegarde durable, pause) ; `src/audio.js` : sons et musique
-- `src/ui/hud.js`, `src/ui/menus.js`, `src/style.css` : interface
+- `src/saves.js` : copies de secours et transfert de partie ; `src/skills.js` : gains des compétences
+- `src/ui/hud.js`, `src/ui/build.js` (menu Construire), `src/ui/menus.js`, `src/style.css` : interface
 - `design/` : icône et écran de lancement (SVG)

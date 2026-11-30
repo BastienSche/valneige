@@ -60,6 +60,7 @@ export class PlaceTool {
 
   /** @param id  bâtiment existant à déplacer (sinon, construction) */
   start(type, id = null, at = null) {
+    this.back = this.hud.keepNav();
     this.hud.closeSheet();
     this.type = type;
     this.id = id;
@@ -81,6 +82,7 @@ export class PlaceTool {
     c.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     c.touches.TWO = THREE.TOUCH.DOLLY_PAN;
     this.rig.drawing = true;
+    if (this.hud.land) this.rig.shiftXTo = 0.2;
     this.rig.follow = null;
     if (e?.group) e.group.visible = false;
     if (!id && !at) this._nearest();
@@ -114,11 +116,19 @@ export class PlaceTool {
     c.mouseButtons.LEFT = this._old.left;
     c.mouseButtons.MIDDLE = this._old.mid;
     this.rig.drawing = false;
+    this.rig.shiftXTo = 0;
     this.el.style.display = 'none';
     this.hud.setHidden(false);
     this.ptrs.clear();
     this.group.traverse((o) => o.geometry?.dispose());
     this.group.clear();
+  }
+
+  /** annule et revient au menu d'où l'on vient */
+  cancel() {
+    const b = this.back;
+    this.stop();
+    b?.();
   }
 
   _scene() {
@@ -189,10 +199,10 @@ export class PlaceTool {
 
   _ui() {
     const d = BUILDINGS[this.type];
-    this.el.innerHTML = `<div class="dtop"><button class="dx" aria-label="Annuler">✕</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>
+    this.el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>
       <div class="dbot"><div class="dstat"><b>${d.icon} ${d.name}</b><span>💖 +${d.appeal[0]}</span></div>
       <div class="drow"><button class="gbtn blue" data-a="rot" aria-label="Tourner">⟳</button><button class="gbtn green grow num" data-a="ok"></button></div></div>`;
-    this.el.querySelector('.dx').addEventListener('click', () => { sfx('click'); this.stop(); });
+    this.el.querySelector('.dx').addEventListener('click', () => { sfx('click'); this.cancel(); });
     this.el.querySelector('[data-a=rot]').addEventListener('click', () => { sfx('click'); this.rot = (this.rot + Math.PI / 2) % (Math.PI * 2); this._move(); });
     this.el.querySelector('[data-a=ok]').addEventListener('click', () => this.ok());
   }

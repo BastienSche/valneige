@@ -115,7 +115,15 @@ export class DrawTool {
     for (const s of Object.values(this.g.world.slopes)) if (s.built) mark(ribbonGeometry(s.path, s.def.width + 8, { across: 2, yOff: 0.8 }), 0, 0, 0, 0.16);
   }
 
+  /** annule et revient au menu d'où l'on vient */
+  cancel() {
+    const b = this.back;
+    this.stop();
+    b?.();
+  }
+
   _enter(mode) {
+    this.back = this.hud.keepNav();
     this.hud.closeSheet();
     this.mode = mode;
     this.hud.setHidden(true);
@@ -129,6 +137,7 @@ export class DrawTool {
     }
     c.touches.TWO = THREE.TOUCH.DOLLY_PAN;
     this.rig.drawing = true;
+    if (this.hud.land) this.rig.shiftXTo = 0.2;
   }
 
   stop() {
@@ -140,6 +149,7 @@ export class DrawTool {
     c.mouseButtons.LEFT = this._old.left;
     c.mouseButtons.MIDDLE = this._old.mid;
     this.rig.drawing = false;
+    this.rig.shiftXTo = 0;
     this.el.style.display = 'none';
     this.hud.setHidden(false);
     this._clearGroup();
@@ -518,7 +528,7 @@ export class DrawTool {
   _ui() {
     const el = this.el;
     if (this.mode === 'slope') {
-      el.innerHTML = `<div class="dtop"><button class="dx" aria-label="Annuler">✕</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
+      el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
         <div class="dbot"><div class="dstat num"></div>
           <div class="dstyles">${Object.entries(STYLES).map(([k, s]) => `<button data-s="${k}" class="${k === this.style ? 'on' : ''}">${s.icon}<small>${s.label}</small></button>`).join('')}</div>
           ${this.finished ? `<div class="drow"><input class="field" maxlength="20" value="${esc(this.name)}" aria-label="Nom de la piste" enterkeyhint="done"/><div class="dw"><button data-w="-2" aria-label="Moins large">−</button><span class="num">${this.width * 2} m</span><button data-w="2" aria-label="Plus large">+</button></div></div>` : ''}
@@ -530,7 +540,7 @@ export class DrawTool {
       const act = { undo: () => this.undo(), auto: () => this.auto(), build: () => this.build() };
       el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { sfx('click'); act[b.dataset.a](); }));
     } else {
-      el.innerHTML = `<div class="dtop"><button class="dx" aria-label="Annuler">✕</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
+      el.innerHTML = `<div class="dtop"><button class="dx${this.back ? ' bk' : ''}" aria-label="${this.back ? 'Retour' : 'Annuler'}">${this.back ? '‹' : '✕'}</button><div class="dhint"></div><b class="dmoney num"><i>💰</i><span data-money>${fmtMoney(this.g.state.money)}</span></b></div>${this._areas()}
         <div class="dbot"><div class="dstat num"></div>
           <div class="dstyles">${Object.entries(LIFT_KITS).map(([k, s]) => `<button data-t="${k}" class="${k === this.type ? 'on' : ''}">${s.icon}<small>${s.label}</small></button>`).join('')}</div>
           <div class="drow"><button class="gbtn blue" data-a="undo" ${this.a ? '' : 'disabled'}>↩︎</button><button class="gbtn green grow num" data-a="build" ${this.b && !this.lq?.err ? '' : 'disabled'}></button></div></div>`;
@@ -539,7 +549,7 @@ export class DrawTool {
       el.querySelector('[data-a=build]').addEventListener('click', () => this.buildLift());
     }
     el.querySelectorAll('[data-ar]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this._viewArea(b.dataset.ar); }));
-    el.querySelector('.dx').addEventListener('click', () => { sfx('click'); this.stop(); });
+    el.querySelector('.dx').addEventListener('click', () => { sfx('click'); this.cancel(); });
     this._baseHint();
     this._stats();
   }

@@ -665,6 +665,8 @@ export class SkiRun {
     const fair = this.g.fairPrice();
     const coinVal = Math.max(1, Math.round(fair * 0.055 * (1 + 0.25 * talent('champion'))));
     const cash = this.coins * coinVal;
+    const ck = 0.25 * talent('champion');
+    this.g._tg('champion', (cash * ck) / (1 + ck));
     const bonus = better ? Math.round(fair * [0, 5, 10, 20][medal] - fair * [0, 5, 10, 20][rec.medal]) : 0;
     if (newBest) rec.best = +T.toFixed(2);
     rec.medal = Math.max(rec.medal, medal);

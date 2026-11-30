@@ -14,6 +14,7 @@ import { smoothRun } from './world/router.js';
 import { GroundPath } from './world/paths.js';
 import { PlotEntity } from './world/world.js';
 import { placeError } from './place.js';
+import { backup, backups } from './saves.js';
 
 const OPT0 = {};
 const MAX_VISITORS = 340;
@@ -54,6 +55,9 @@ export class Game {
     this.world = world;
     this.mult = ECON.mult;
     this.key = saveKey(ECON.id);
+    this.station = ECON.id;
+    this.sid = Math.random().toString(36).slice(2); // cet onglet
+    this.lastSeen = 0;
     this.handlers = {};
     this.facilities = {};
     this.reserved = {};
@@ -77,23 +81,52 @@ export class Game {
 
   // ────────── sauvegarde ──────────
   load() {
-    try {
-      const raw = localStorage.getItem(this.key);
-      if (!raw) return;
-      const s = JSON.parse(raw);
-      if (s.v !== 1) return;
-      this.state = { ...freshState(), ...s, today: { ...newDay(), ...s.today }, settings: { ...freshState().settings, ...s.settings }, totals: { ...freshState().totals, ...s.totals }, custom: { ...freshState().custom, ...s.custom } };
+    let raw = null;
+    try { raw = localStorage.getItem(this.key); } catch { /* stockage indisponible */ }
+    if (!raw) return;
+    const use = (txt) => {
+      const s = JSON.parse(txt);
+      if (s.v !== 1) throw new Error('version ' + s.v);
+      const f = freshState();
+      this.state = { ...f, ...s, today: { ...newDay(), ...s.today }, settings: { ...f.settings, ...s.settings }, totals: { ...f.totals, ...s.totals }, custom: { ...f.custom, ...s.custom } };
       this.hadSave = true;
-    } catch { /* sauvegarde illisible : nouvelle partie */ }
+      this.lastSeen = s.savedAt || 0;
+    };
+    try {
+      use(raw);
+      backup(this.key, raw, 'auto');
+    } catch (e) {
+      // jamais d'écrasement : la partie illisible est mise de côté, on repart de la dernière copie
+      console.error('Sauvegarde illisible', e);
+      try { localStorage.setItem(this.key + '.illisible', raw); } catch { /* rien */ }
+      for (const b of backups(this.key).reverse()) { try { use(b.json); this.rescued = true; break; } catch { /* copie suivante */ } }
+    }
+  }
+
+  /** vrai si un autre onglet a sauvegardé depuis : on ne doit surtout pas écraser sa partie */
+  _overtaken() {
+    try {
+      const o = JSON.parse(localStorage.getItem(this.key) || 'null');
+      return !!o && !!o.sid && o.sid !== this.sid && (o.savedAt || 0) > this.lastSeen;
+    } catch { return false; }
   }
 
   save() {
     if (this.noSave) return;
-    this.state.savedAt = Date.now();
+    if (this._overtaken()) {
+      this.noSave = true;
+      this.emit('stale');
+      return;
+    }
+    this.lastSeen = this.state.savedAt = Date.now();
+    this.state.sid = this.sid;
     storeSave(this.key, JSON.stringify(this.state));
   }
 
+  backupNow(why) { backup(this.key, JSON.stringify(this.state), why); }
+
   reset() {
+    this.backupNow('avant remise à zéro');
     this.noSave = true;
     clearSave(this.key).finally(() => location.reload());
   }
@@ -130,6 +163,8 @@ export class Game {
     const gain = Math.round((last.profit / 330) * secs * 0.05 * (1 + 0.3 * talent('nuit')));
     if (gain <= 10) return false;
     S.money += gain;
+    const nk = 0.3 * talent('nuit');
+    this._tg('nuit', (gain * nk) / (1 + nk));
     this.offline = { gain, secs };
     return true;
   }
@@ -190,7 +225,7 @@ export class Game {
     if (i.level || this.world.growing) return false;
     if (!i.reqOk) { this.emit('sfx', 'error'); this.toast(`Nécessite : ${i.need}`, '🔒', 'bad'); return false; }
     if (S.money < i.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.cost - S.money)}`, '💰', 'bad'); return false; }
-    S.money -= i.cost;
+    this._spend(i.cost);
     S.massifs[id] = { at: S.day };
     this.save();
     this.emit('sfx', 'quake');
@@ -270,7 +305,7 @@ export class Game {
     const S = this.state;
     if (this.customCount('slopes') >= this.maxSlopes()) { this.toast('Nombre maximum de pistes atteint', '🚫', 'bad'); return null; }
     if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
-    S.money -= quote.cost;
+    this._spend(quote.cost);
     const id = 'c' + ++S.custom.n;
     const u = quote.cost;
     const d = {
@@ -304,7 +339,7 @@ export class Game {
     const S = this.state;
     if (this.customCount('lifts') >= this.maxLifts()) { this.toast('Nombre maximum de remontées atteint', '🚫', 'bad'); return null; }
     if (S.money < quote.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(quote.cost - S.money)}`, '💰', 'bad'); return null; }
-    S.money -= quote.cost;
+    this._spend(quote.cost);
     const K = LIFT_KITS[type];
     const id = 'l' + ++S.custom.n;
     const d = {
@@ -335,6 +370,7 @@ export class Game {
   addXp(n) {
     const S = this.state;
     S.xp += n * (1 + 0.07 * talent('savoir'));
+    this._tg('savoir', n * 0.07 * talent('savoir'));
     let up = 0;
     while (S.xp >= xpFor(S.level)) {
       S.xp -= xpFor(S.level);
@@ -345,6 +381,7 @@ export class Game {
       const gift = Math.round((300 * ECON.mult * Math.pow(S.level, 1.45)) / 50) * 50;
       meta.points += up + (S.level % 5 === 0 ? 1 : 0);
       saveMeta();
+      this.backupNow('auto');
       this.earn('bonus', gift);
       this.emit('levelup', S.level, this.rank(), gift);
       this.emit('sfx', 'level');
@@ -399,7 +436,7 @@ export class Game {
   buyPlaced(type, x, z, rot) {
     const S = this.state, W = this.world, i = this.typeInfo(type);
     if (!i.reqOk || S.money < i.cost || placeError(this, type, x, z, rot)) { this.emit('sfx', 'error'); return null; }
-    S.money -= i.cost;
+    this._spend(i.cost);
     W.prepare(type, x, z, rot);
     let id;
     if (i.lot) {
@@ -450,7 +487,7 @@ export class Game {
   buyDistrict(id) {
     const S = this.state, i = this.districtInfo(id);
     if (i.own || !i.reqOk || S.money < i.cost) { this.emit('sfx', 'error'); this.toast(i.reqOk ? `Il manque ${fmtMoney(i.cost - S.money)}` : `Nécessite : ${i.need}`, '🏘️', 'bad'); return false; }
-    S.money -= i.cost;
+    this._spend(i.cost);
     S.districts[id] = 1;
     this.world.openDistrict(id);
     this.count('built');
@@ -789,7 +826,7 @@ export class Game {
     }
     if (!i.reqOk) { this.emit('sfx', 'error'); this.toast(`Nécessite : ${LIFTS[i.req.lift]?.name || MASSIFS[i.req.massif]?.name}`, '🔒', 'bad'); return false; }
     if (S.money < i.cost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.cost - S.money)}`, '💰', 'bad'); return false; }
-    S.money -= i.cost;
+    this._spend(i.cost);
     const W = this.world;
     if (kind === 'plot') {
       S.plots[id] = 1;
@@ -829,7 +866,7 @@ export class Game {
     const S = this.state;
     if (!i.level || i.upCost == null) return false;
     if (S.money < i.upCost) { this.emit('sfx', 'error'); this.toast(`Il manque ${fmtMoney(i.upCost - S.money)}`, '💰', 'bad'); return false; }
-    S.money -= i.upCost;
+    this._spend(i.upCost);
     const L = i.level + 1;
     const W = this.world;
     if (kind === 'plot') {
@@ -859,11 +896,31 @@ export class Game {
 
   setTicketPrice(p) { this.state.ticketPrice = clamp(Math.round(p), 5 * ECON.mult, 900 * ECON.mult); }
 
+  /** gain réel dû à une compétence */
+  _tg(id, n) {
+    if (!(n > 0)) return;
+    const S = this.state, T = (S.tg ||= {}), D = (S.today.tg ||= {});
+    T[id] = (T[id] || 0) + n;
+    D[id] = (D[id] || 0) + n;
+  }
+  _spend(c) {
+    this.state.money -= c;
+    const r = talent('archi');
+    if (r) this._tg('archi', (c / this.disc()) * 0.03 * r);
+  }
+
   earn(cat, amount, ent = null) {
     const S = this.state;
     const trade = cat !== 'bonus' && cat !== 'filiales';
     if (S.boost > 0 && trade) amount *= 2;
-    if (trade) amount *= 1 + 0.04 * talent('nego');
+    if (trade) {
+      const plus = (id, k) => { const n = amount * k * talent(id); this._tg(id, n); return n; };
+      if (cat === 'restauration') amount += plus('chef', 0.06);
+      else if (cat === 'hebergement') amount += plus('hote', 0.06);
+      amount += plus('nego', 0.04);
+      amount += plus('legende', 0.2);
+      if (cat === 'forfaits') { const r = talent('renom'); this._tg('renom', amount * (0.05 * r) / (1 + 0.05 * r)); }
+    }
     if (ent?.id && trade) this.addTip(ent, amount * 0.07 * (1 + 0.25 * talent('charme')));
     S.money += amount;
     S.totals.earned += amount;
@@ -879,11 +936,14 @@ export class Game {
   }
   tipMin() { return Math.max(6 * ECON.mult, this.state.ticketPrice * 0.5); }
   tipCap() { return this.tipMin() * 14; }
-  collectTip(ent) {
+  collectTip(ent, auto = false) {
     const n = Math.round(this.tips?.get(ent) || 0);
     if (n <= 0) return 0;
     this.tips.set(ent, 0);
     this.count('tips');
+    const ch = 0.25 * talent('charme');
+    this._tg('charme', (n * ch) / (1 + ch));
+    if (auto) this._tg('majordome', n);
     this.earn('bonus', n);
     this.addXp(1);
     return n;
@@ -971,6 +1031,8 @@ export class Game {
     this._archive();
     const revenue = Object.entries(S.today.revenue).filter(([k]) => k !== 'bonus' && k !== 'filiales').reduce((a, [, b]) => a + b, 0);
     const upkeep = this.upkeep();
+    const er = 0.04 * talent('econome');
+    if (er) this._tg('econome', (upkeep / (1 - er)) * er);
     S.money -= upkeep;
     const profit = revenue - upkeep;
     const sat = S.today.satN ? S.today.satSum / S.today.satN : 0;
@@ -1033,6 +1095,7 @@ export class Game {
     for (const id in this.world.slopes) this.world.slopes[id].ridesToday = this.world.slopes[id].fallsToday = 0;
     this.emit('newday');
     this.save();
+    this.backupNow('auto');
   }
 
   get hour() { return this.state.minutes / 60; }
@@ -1055,8 +1118,8 @@ export class Game {
       this.checkObjectives();
       this.checkQuests();
       const pa = this.passive();
-      if (pa > 0 && S.speed > 0) this.earn('filiales', pa);
-      if (talent('majordome')) for (const [ent, n] of this.tips || []) if (n >= this.tipMin()) this.collectTip(ent);
+      if (pa > 0 && S.speed > 0) { const k = 0.3 * talent('nuit'); this._tg('nuit', (pa * k) / (1 + k)); this.earn('filiales', pa); }
+      if (talent('majordome')) for (const [ent, n] of this.tips || []) if (n >= this.tipMin()) this.collectTip(ent, true);
       S.today.peak = Math.max(S.today.peak, this.sim.count);
     }
     this._saveT += realDt;

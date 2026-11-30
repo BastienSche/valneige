@@ -25,6 +25,8 @@ export class CameraRig {
     this.fly = null;
     this.shift = 0; // décalage vertical écran (fraction) quand un panneau est ouvert
     this.shiftTo = 0;
+    this.shiftX = 0; // idem en largeur (paysage)
+    this.shiftXTo = 0;
     this.shake = 0;
     this.locked = false; // mode ski
     this.follow = null; // visiteur suivi
@@ -79,7 +81,7 @@ export class CameraRig {
     if (this.locked) {
       this.c.enabled = false;
       this.fly = null;
-      if (this.shift) { this.shift = this.shiftTo = 0; cam.clearViewOffset(); }
+      if (this.shift || this.shiftX) { this.shift = this.shiftTo = this.shiftX = this.shiftXTo = 0; cam.clearViewOffset(); }
       return;
     }
     if (this.follow && !this.follow.alive) this.follow = null;
@@ -115,15 +117,15 @@ export class CameraRig {
       tg.y += dy;
       cam.position.y += dy;
     }
-    // recentre la scène au-dessus du panneau ouvert
-    if (Math.abs(this.shiftTo - this.shift) > 0.0005 || this.shift) {
-      this.shift = lerp(this.shift, this.shiftTo, clamp(dt * 7, 0, 1));
-      if (Math.abs(this.shift) < 0.002 && !this.shiftTo) {
-        this.shift = 0;
-        cam.clearViewOffset();
-      } else {
+    // recentre la scène à côté du panneau ouvert
+    const moving = (v, to) => (Math.abs(to - v) < 0.0006 ? to : lerp(v, to, clamp(dt * 7, 0, 1)));
+    if (this.shift || this.shiftTo || this.shiftX || this.shiftXTo) {
+      this.shift = moving(this.shift, this.shiftTo);
+      this.shiftX = moving(this.shiftX, this.shiftXTo);
+      if (!this.shift && !this.shiftX) cam.clearViewOffset();
+      else {
         const w = window.innerWidth, h = window.innerHeight;
-        cam.setViewOffset(w, h, 0, this.shift * h, w, h);
+        cam.setViewOffset(w, h, this.shiftX * w, this.shift * h, w, h);
       }
     }
     // la caméra ne traverse pas la montagne

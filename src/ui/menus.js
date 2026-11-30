@@ -2,11 +2,13 @@
 import * as THREE from 'three';
 import { SLOPES, LIFTS, MASSIFS, BUILDINGS, PLOTS, CATS, DISTRICTS, DIFF, ECON, THEME, gx, lv, diffOf, xpFor } from '../config.js';
 import { STATIONS, ORDER } from '../stations.js';
-import { meta, saveMeta, TALENTS, talent, talentCost, buyTalent } from '../meta.js';
+import { meta, saveMeta, TALENTS, BRANCHES, talent, talentCost, talentOpen, talentNeed, buyTalent } from '../meta.js';
 import { CAMPAIGNS, questDef } from '../progress.js';
 import { heightAt, slopeAt, normalAt } from '../world/terrain.js';
-import { fmtMoney, clamp } from '../util.js';
+import { fmtMoney, fmtShort, clamp } from '../util.js';
 import { sfx } from '../audio.js';
+import { estimate, gainText, gained, gainedAll } from '../skills.js';
+import { backups, exportCode, readCode, applyImport, restoreBackup } from '../saves.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const CLOSE = '<button class="close" aria-label="Fermer">✕</button>';
@@ -120,42 +122,6 @@ const METHODS = {
     return kv('Rentabilisé en', d > 99 ? 'plus de 99 jours' : `environ ${d} jour${d > 1 ? 's' : ''}`);
   },
 
-  // ────────── catalogue de la ville ──────────
-  _fillTown() {
-    const g = this.g;
-    const body = this.sheet.querySelector('.body');
-    body.innerHTML = '<p class="desc">Choisis un bâtiment, puis pose-le où tu veux.</p>';
-    const card = (html, fn, cls = '') => { const c = document.createElement('button'); c.className = 'card ' + cls; c.innerHTML = html; c.addEventListener('click', () => { sfx('click'); fn(); }); body.append(c); return c; };
-    for (const cat in CATS) {
-      body.insertAdjacentHTML('beforeend', `<div class="sec">${CATS[cat]}</div>`);
-      const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => b.reqOk - a.reqOk || a.cost - b.cost);
-      for (const i of types) {
-        const need = i.reqOk ? '' : LIFTS[i.req.lift]?.name || '';
-        const ap = i.def.appeal[0];
-        card(`<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}${i.count ? ` <em class="cnt num">×${i.count}</em>` : ''}</b><p>${esc(i.reqOk ? i.desc : 'Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tag">+${ap} attractivité</span>${i.def.capacity ? ` <span class="tag">${i.def.capacity[0]} ${i.def.kind === 'lodging' ? 'lits' : 'places'}</span>` : ''}${i.def.price ? ` <span class="tag">${fmtMoney(i.def.price[0])}</span>` : ''}` : ''}</span><span class="price num ${!i.reqOk ? 'no' : g.state.money >= i.cost ? '' : 'no'}">${i.reqOk ? fmtMoney(i.cost) : '🔒'}</span>`,
-          () => {
-            if (!i.reqOk) { this.toast('Nécessite : ' + need, '🔒', 'bad'); return; }
-            if (g.state.money < i.cost) { sfx('error'); this.toast(`Il manque ${fmtMoney(i.cost - g.state.money)}`, '💰', 'bad'); return; }
-            const l = i.lot, e = l && g.world.plots[l.id];
-            this.place.start(i.type, null, e ? { x: e.pos.x, z: e.pos.z, rot: e.rot } : null);
-          }, i.reqOk ? '' : 'locked');
-      }
-    }
-    const mine = PLOTS.filter((p) => g.state.plots[p.id] && BUILDINGS[p.type].kind !== 'deco');
-    body.insertAdjacentHTML('beforeend', '<div class="sec">🏘️ Déjà construits</div>');
-    for (const p of mine) {
-      const i = g.info('plot', p.id);
-      card(`<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${i.upCost != null ? 'Améliorer · ' + fmtMoney(i.upCost) : 'Niveau maximum'}</p></span><span class="price done num">${i.level > 5 ? '★ ' + (i.level - 5) : 'Niv. ' + i.level}</span>`, () => this.select('plot', p.id));
-    }
-    const mtn = PLOTS.filter((p) => p.mountain && !g.state.plots[p.id]);
-    if (mtn.length) body.insertAdjacentHTML('beforeend', '<div class="sec">🏔️ En altitude</div>');
-    for (const p of mtn) {
-      const i = g.info('plot', p.id);
-      card(`<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${esc(i.reqOk ? i.desc : 'Nécessite : ' + (LIFTS[i.req.lift]?.name || ''))}</p></span><span class="price num ${i.reqOk && g.state.money >= i.cost ? '' : 'no'}">${i.reqOk ? fmtMoney(i.cost) : '🔒'}</span>`, () => this.select('plot', p.id), i.reqOk ? '' : 'locked');
-    }
-    this.live = null;
-  },
-
   _fillDistricts(body) {
     const g = this.g;
     body.insertAdjacentHTML('beforeend', '<div class="sec">🏘️ La ville</div>');
@@ -187,6 +153,7 @@ const METHODS = {
     const village = G.townRects().some(([a, b, c, d]) => p.x > a && p.x < c && p.z > b && p.z < d);
     const front = p.z > 6 && p.z <= 44 && Math.abs(p.x - 10) < 165;
     if (front) { this.openDecor('front'); return; }
+    this._nav('terrain', () => this.openTerrain(p));
     const alt = Math.round(1000 + p.y * 5);
     const deg = Math.round((Math.atan(s) * 180) / Math.PI);
     const df = diffOf(s, 1);
@@ -220,6 +187,7 @@ const METHODS = {
     if (key === 'groomer') rows.push(['Pistes à damer', Object.keys(S.slopes).length], ['En damage Premium', Object.keys(S.slopes).filter((k) => G.opt('slope', k).groom === 1).length]);
     if (key === 'balloon') rows.push(['Campagne en cours', S.camp ? CAMPAIGNS[S.camp.id].name : 'aucune']);
     if (key === 'hub') { this.selectMassif(sub); return; }
+    this._nav('decor' + id, () => this.openDecor(id));
     const got = (S.flags.decor ||= {});
     const prize = ['sapin', 'balloon', 'groomer', 'portique'].includes(key) && got[key] !== S.day;
     const gain = Math.round(G.fairPrice() * 2.5);
@@ -230,30 +198,177 @@ const METHODS = {
     this.sheet.querySelector('#d-lift')?.addEventListener('click', () => { sfx('click'); this.draw.startLift(); });
   },
 
+  // ────────── transfert et copies de secours ──────────
+  async openExport() {
+    this._nav('export', () => this.openExport());
+    this._open(`<header><span class="ico">📤</span><h2>Copier ma partie</h2>${CLOSE}</header><div class="body"><p class="desc">Ce texte contient toute ta progression : stations, niveau, talents. Colle-le dans Réglages → Coller, sur l’autre appareil.</p><textarea class="code" readonly></textarea><button class="big ok" id="x-c">📋 Copier le texte</button></div>`, 'info');
+    const ta = this.sheet.querySelector('textarea'), b = this.sheet.querySelector('#x-c');
+    ta.value = await exportCode(this.g);
+    b.addEventListener('click', async () => {
+      sfx('click');
+      let ok = false;
+      try { await navigator.clipboard.writeText(ta.value); ok = true; } catch {
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        try { ok = document.execCommand('copy'); } catch { /* copie manuelle */ }
+      }
+      b.textContent = ok ? '✅ Copié !' : 'Appuie longuement sur le texte pour le copier';
+    });
+  },
+
+  openImport() {
+    this._nav('import', () => this.openImport());
+    this._open(`<header><span class="ico">📥</span><h2>Coller une partie</h2>${CLOSE}</header><div class="body"><p class="desc">Colle le texte copié depuis l’autre appareil. Ta partie actuelle est gardée dans les copies de secours.</p><textarea class="code" placeholder="VAL2.…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><p class="desc center" id="x-m"></p><button class="big ok" id="x-i">Vérifier</button></div>`, 'info');
+    const ta = this.sheet.querySelector('textarea'), b = this.sheet.querySelector('#x-i'), m = this.sheet.querySelector('#x-m');
+    let data = null;
+    ta.addEventListener('input', () => { data = null; b.textContent = 'Vérifier'; m.textContent = ''; });
+    b.addEventListener('click', async () => {
+      sfx('click');
+      if (data) { applyImport(this.g, data); return; }
+      try {
+        data = await readCode(ta.value);
+        const cur = data.s[data.m.current] || Object.values(data.s)[0];
+        m.textContent = `Trouvé : ${Object.keys(data.s).length} station${Object.keys(data.s).length > 1 ? 's' : ''}, niveau ${cur.level}, jour ${cur.day}, ${fmtMoney(cur.money)}`;
+        b.textContent = 'Remplacer ma partie par celle-ci';
+      } catch (e) { m.textContent = '⚠️ ' + (e.message || 'Texte incorrect'); sfx('error'); }
+    });
+  },
+
+  openBackups() {
+    this._nav('backups', () => this.openBackups());
+    const list = backups(this.g.key).slice().reverse();
+    this._open(`<header><span class="ico">🕘</span><h2>Copies de secours<div class="mini">${esc(ECON.name)}</div></h2>${CLOSE}</header><div class="body"><p class="desc">${list.length ? 'Touche une copie pour y revenir. Ta partie actuelle est gardée aussi.' : 'Aucune copie pour l’instant : il s’en crée une à chaque jour et à chaque niveau.'}</p><div id="bk"></div></div>`, 'info');
+    const box = this.sheet.querySelector('#bk');
+    for (const b of list) {
+      const e = document.createElement('button');
+      e.className = 'card';
+      e.innerHTML = `<span class="ico">💾</span><span class="txt"><b class="num">Niveau ${b.level} · Jour ${b.day}</b><p class="num">${fmtMoney(b.money)} · ${new Date(b.t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p></span><span class="price">Revenir</span>`;
+      e.addEventListener('click', () => {
+        sfx('click');
+        if (!e.dataset.ok) { e.dataset.ok = 1; e.querySelector('.price').textContent = 'Sûr ?'; return; }
+        restoreBackup(this.g, b);
+      });
+      box.append(e);
+    }
+  },
+
   // ────────── talents ──────────
   openTalents() {
+    this._nav('talents', () => this.openTalents());
     const S = this.g.state;
-    this._open(`<header><span class="ico">⭐</span><h2>Talents<div class="mini">Valables dans toutes tes stations</div></h2><b class="pill num" id="tl-pts"></b>${CLOSE}</header><div class="body"><div class="rankbox"><b>Niveau ${S.level} · ${this.g.rank()}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><small>Chaque niveau rapporte un point de talent</small></div><div id="tl"></div></div>`, 'talents');
-    const fill = () => {
-      this.sheet.querySelector('#tl-pts').textContent = `${meta.points} point${meta.points > 1 ? 's' : ''}`;
-      const box = this.sheet.querySelector('#tl');
-      box.innerHTML = '';
-      for (const id in TALENTS) {
-        const t = TALENTS[id], r = talent(id), c = talentCost(id), full = r >= t.max;
-        const e = document.createElement('button');
-        e.className = 'card talent' + (full ? ' own' : '');
-        e.innerHTML = `<span class="ico">${t.icon}</span><span class="txt"><b>${t.name} <em class="num">${r}/${t.max}</em></b><p>${r ? t.txt(r) : t.txt(1)}${r && !full ? ` → ${t.txt(r + 1)}` : ''}</p></span><span class="price num ${full ? 'done' : meta.points >= c ? '' : 'no'}">${full ? 'Max' : `${c} ⭐`}</span>`;
-        e.addEventListener('click', () => {
-          if (!buyTalent(id)) { sfx('error'); return; }
-          sfx('win');
-          this.g._applyTalents();
-          fill();
-          this._lvlBadge();
-        });
-        box.append(e);
+    const W = 360, H = 800;
+    // pistes : du parent vers l'enfant, en courbe
+    const links = [];
+    for (const id in TALENTS) {
+      const t = TALENTS[id];
+      for (const p of t.any || (t.req ? [t.req[0]] : [])) {
+        const f = TALENTS[p];
+        const dy = t.y - f.y, sway = t.any || f.branch === 'top' ? 0 : t.x > f.x ? 26 : -26;
+        links.push({ id, p, d: `M${f.x} ${f.y} C${f.x - sway} ${f.y + dy * 0.5} ${t.x + sway} ${t.y - dy * 0.5} ${t.x} ${t.y}`, c: BRANCHES[t.branch === 'end' ? f.branch : t.branch].color });
       }
+    }
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const starsSvg = Array.from({ length: 46 }, () => `<circle cx="${(rnd() * W).toFixed(0)}" cy="${(rnd() * 330).toFixed(0)}" r="${(0.5 + rnd() * 1.1).toFixed(1)}" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`).join('');
+    const pine = (x, y, k) => `<path d="M${x} ${y - 24 * k}l${9 * k} ${16 * k}h${-4 * k}l${7 * k} ${12 * k}h${-24 * k}l${7 * k} ${-12 * k}h${-4 * k}z"/>`;
+    const pines = [[18, 690, 1], [104, 700, 0.8], [256, 702, 0.8], [342, 688, 1], [96, 772, 1.2], [264, 776, 1.2], [26, 786, 1.5], [334, 786, 1.5], [92, 560, 0.6], [270, 556, 0.6], [180, 548, 0.55], [180, 432, 0.45]].map((p) => pine(...p)).join('');
+    const summary = Object.keys(BRANCHES).map((b) => { const n = Object.keys(TALENTS).filter((k) => TALENTS[k].branch === b).reduce((x, k) => x + talent(k), 0); return `<span style="--c:${BRANCHES[b].color}">${BRANCHES[b].name}<b class="num">${n}</b></span>`; }).join('');
+    this._open(`<header><span class="ico">⭐</span><h2>Compétences<div class="mini">Valables dans toutes tes stations</div></h2><b class="pill num" id="tl-pts"></b>${CLOSE}</header>
+      <div class="tl-lvl num"><b>Niv. ${S.level}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><span>${Math.floor(S.xp)} / ${xpFor(S.level)} XP</span></div>
+      <div class="tl-sum">${summary}</div>
+      <div class="tl-tot num"></div>
+      <div class="body tree-body"><div class="tree" style="aspect-ratio:${W}/${H}">
+        <svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+          <defs><linearGradient id="tm1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9f3ff"/><stop offset=".16" stop-color="#9dbbe6"/><stop offset=".5" stop-color="#3f5f9e"/><stop offset="1" stop-color="#1c2f5e"/></linearGradient>
+          <linearGradient id="tm2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b7ab8"/><stop offset="1" stop-color="#1a2c58"/></linearGradient>
+          <radialGradient id="tmoon"><stop offset="0" stop-color="#fff8dc"/><stop offset=".5" stop-color="#fff1b8" stop-opacity=".5"/><stop offset="1" stop-color="#fff1b8" stop-opacity="0"/></radialGradient></defs>
+          <g fill="#fff">${starsSvg}</g><circle cx="304" cy="62" r="58" fill="url(#tmoon)" opacity=".5"/><circle cx="304" cy="62" r="19" fill="#fff6d6"/>
+          <path d="M-20 420 L60 250 L120 330 L200 210 L270 320 L330 240 L400 400 V800 H-20Z" fill="url(#tm2)" opacity=".55"/>
+          <path d="M180 44 L238 150 L262 138 L330 300 L420 560 V800 H-60 V560 L30 300 L96 142 L122 156Z" fill="url(#tm1)"/>
+          <path d="M180 44 L212 103 L196 118 L186 104 L174 124 L160 106 L148 112Z" fill="#fff"/>
+          <path d="M-20 660 C70 630 130 690 180 668 S300 640 380 672 V800 H-20Z" fill="#22386c" opacity=".8"/>
+          <g fill="#14284f">${pines}</g>
+          <g class="tl-links" fill="none" stroke-linecap="round">${links.map((l, i) => `<g data-l="${i}"><path class="a" d="${l.d}" stroke="${l.c}"/><path class="b" d="${l.d}"/></g>`).join('')}</g>
+          <g id="tl-ski"></g>
+        </svg>
+        ${Object.entries(BRANCHES).map(([k, b], i) => `<span class="tl-br" style="--c:${b.color};left:${[51, 134, 226, 309][i] / W * 100}%;top:${[178, 190, 190, 178][i] / H * 100}%">${b.name}</span>`).join('')}
+        ${Object.entries(TALENTS).map(([id, t]) => `<button class="tn ${t.branch}" data-t="${id}" style="left:${(t.x / W) * 100}%;top:${(t.y / H) * 100}%;--c:${BRANCHES[t.branch]?.color || '#ffd93a'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="p" cx="32" cy="32" r="28" pathLength="100"/></svg><i>${t.icon}</i><em class="num"></em><u class="num"></u></button>`).join('')}
+      </div></div>
+      <footer class="tl-foot"><div class="tl-head"><span class="ico"></span><span class="txt"><b></b><p class="why"></p></span><button class="gbtn green num"></button></div><div class="tl-steps"></div><p class="tl-gain num"></p></footer>`, 'talents');
+    const tree = this.sheet.querySelector('.tree'), foot = this.sheet.querySelector('.tl-foot');
+    const can = (id) => talentOpen(id) && talent(id) < TALENTS[id].max && meta.points >= talentCost(id);
+    let cur = Object.keys(TALENTS).find(can) || 'nego';
+    const paint = () => {
+      this.sheet.querySelector('#tl-pts').textContent = `⭐ ${meta.points}`;
+      for (const n of tree.querySelectorAll('.tn')) {
+        const id = n.dataset.t, t = TALENTS[id], r = talent(id), open = talentOpen(id);
+        n.className = `tn ${t.branch}${r ? ' got' : ''}${r >= t.max ? ' full' : ''}${open ? '' : ' lock'}${can(id) ? ' can' : ''}${id === cur ? ' sel' : ''}`;
+        n.querySelector('.p').style.strokeDasharray = `${(r / t.max) * 100} 100`;
+        n.querySelector('em').textContent = open ? `${r}/${t.max}` : '🔒';
+        const won = id === 'savoir' ? 0 : gained(this.g, id);
+        n.querySelector('u').textContent = won >= 1 ? '+' + fmtShort(won) : '';
+        n.setAttribute('aria-label', `${t.name}, ${open ? `rang ${r} sur ${t.max}` : 'verrouillé'}`);
+      }
+      let ski = '';
+      links.forEach((l, i) => {
+        const g = tree.querySelector(`[data-l="${i}"]`), on = talent(l.id) > 0 && talent(l.p) > 0;
+        g.setAttribute('class', on ? 'on' : talentOpen(l.id) && talent(l.p) > 0 ? 'next' : '');
+        if (on) ski += `<circle r="3.4" fill="#fff" stroke="#14233d" stroke-width="1.6"><animateMotion dur="${3.2 + (i % 4) * 0.7}s" begin="-${(i * 0.9).toFixed(1)}s" repeatCount="indefinite" path="${l.d}"/></circle>`;
+      });
+      const box = tree.querySelector('#tl-ski');
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches && box.dataset.n !== ski) { box.dataset.n = ski; box.innerHTML = ski; }
+      // détail du talent choisi : visible même s'il est verrouillé
+      const t = TALENTS[cur], r = talent(cur), c = talentCost(cur), full = r >= t.max, open = talentOpen(cur);
+      foot.style.setProperty('--c', BRANCHES[t.branch]?.color || '#ffd93a');
+      foot.querySelector('.ico').textContent = t.icon;
+      foot.querySelector('.txt b').textContent = `${t.name} · ${r}/${t.max}`;
+      foot.querySelector('.why').textContent = !open ? `🔒 Pour l’ouvrir : ${talentNeed(cur)}` : full ? '🏆 Rang maximum' : meta.points < c ? `Il manque ${c - meta.points} ⭐ (1 par niveau)` : 'Prête à apprendre !';
+      const st = [];
+      if (r) st.push(['Maintenant', t.txt(r), 'now']);
+      if (!full) st.push([r ? 'Rang suivant' : 'Rang 1', t.txt(r + 1), 'next']);
+      if (t.max > r + 1) st.push([`Au rang ${t.max}`, t.txt(t.max), 'max']);
+      foot.querySelector('.tl-steps').innerHTML = st.map(([a, x, k]) => `<span class="${k}"><small>${a}</small>${esc(x)}</span>`).join('');
+      live();
+      const b = foot.querySelector('button');
+      b.textContent = full ? 'Max' : open ? `${c} ⭐` : '🔒';
+      b.disabled = full || !open || meta.points < c;
     };
-    fill();
+    // gains suivis en direct
+    const live = () => {
+      const e = estimate(this.g, cur), won = gainText(this.g, cur);
+      const bits = [];
+      if (won) bits.push(`💰 <b>${won}</b>`);
+      if (e.est >= 1) bits.push(`📈 ${talent(cur) ? 'Rang suivant' : 'Rapporterait'} : <b>+${fmtMoney(e.est)} / jour</b>`);
+      if (e.note) bits.push(`💡 ${esc(e.note)}`);
+      foot.querySelector('.tl-gain').innerHTML = bits.join('<br>');
+      const tot = gainedAll(this.g);
+      this.sheet.querySelector('.tl-tot').innerHTML = tot >= 1 ? `💰 Tes compétences t’ont rapporté <b>${fmtMoney(tot)}</b> ici` : '💡 Touche une compétence, même verrouillée, pour voir ce qu’elle rapporte';
+    };
+    this.live = () => { const now = Date.now(); if (now - (live.t || 0) > 900) { live.t = now; live(); for (const n of tree.querySelectorAll('.tn')) { const w = n.dataset.t === 'savoir' ? 0 : gained(this.g, n.dataset.t); if (w >= 1) n.querySelector('u').textContent = '+' + fmtShort(w); } } };
+    for (const n of tree.querySelectorAll('.tn')) n.addEventListener('click', () => { sfx('click'); cur = n.dataset.t; paint(); });
+    foot.querySelector('button').addEventListener('click', () => {
+      if (!buyTalent(cur)) { sfx('error'); return; }
+      sfx('level');
+      this.g._applyTalents();
+      const n = tree.querySelector(`[data-t="${cur}"]`);
+      paint();
+      n.classList.remove('pop');
+      void n.offsetWidth;
+      n.classList.add('pop');
+      for (let k = 0; k < 10; k++) {
+        const s = document.createElement('span');
+        s.className = 'tl-spark';
+        s.style.cssText = `left:${n.style.left};top:${n.style.top};--a:${k * 36}deg;--c:${n.style.getPropertyValue('--c')}`;
+        tree.append(s);
+        setTimeout(() => s.remove(), 700);
+      }
+      this._lvlBadge();
+    });
+    paint();
+    // on arrive sur le talent à prendre
+    const sel = tree.querySelector('.sel'), body = this.sheet.querySelector('.body');
+    if (sel && !this._backing) requestAnimationFrame(() => { body.scrollTop = Math.max(0, sel.offsetTop - body.clientHeight * 0.45); });
   },
   _lvlBadge() { this.$('h-lvl')?.classList.toggle('pts', meta.points > 0); },
 
@@ -273,6 +388,7 @@ const METHODS = {
 
   // ────────── carte du monde ──────────
   openMap() {
+    this._nav('map', () => this.openMap());
     const G = this.g;
     G.starCount();
     const areas = [['', '🏠', 'Village'], ...Object.keys(G.world.massifs).map((id) => [id, MASSIFS[id].icon, MASSIFS[id].name])];

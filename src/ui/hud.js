@@ -7,6 +7,7 @@ import { canVibrate, setHaptics, isIOS, standalone, clearSave } from '../native.
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
+import { installBuild } from './build.js';
 import { questDef } from '../progress.js';
 import { ECON, DISTRICTS } from '../config.js';
 
@@ -38,6 +39,13 @@ export class HUD {
     this._events();
     this._makePins();
     this._lvlBadge();
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || this.ski?.active) return;
+      if (this.draw?.active) this.draw.cancel();
+      else if (this.place?.active) this.place.cancel();
+      else if (this.modal.classList.contains('open')) return;
+      else if (this.sheet.classList.contains('open')) this.goBack();
+    });
   }
 
   // ────────── structure ──────────
@@ -118,6 +126,10 @@ export class HUD {
       this.moneyAgg.set(ent, a);
     });
     g.on('bubble', (v, e) => this._bubble(v, e));
+    g.on('stale', () => {
+      this._modal('<h2>👀 Partie ouverte ailleurs</h2><p class="sub">Un autre onglet joue cette partie et a avancé depuis. Pour ne rien perdre, cet onglet ne sauvegarde plus.</p><button class="big ok">Reprendre la partie ici</button>');
+      this.modal.querySelector('.ok').addEventListener('click', () => location.reload());
+    });
     g.on('sold', (name, gain) => { this.banner('+' + fmtMoney(gain), name + ' vendu', '💸', 'gold'); this._refreshPins(); });
     g.on('district', (id) => {
       const D = DISTRICTS[id];
@@ -161,6 +173,9 @@ export class HUD {
   resize() {
     this.w = window.innerWidth;
     this.h = window.innerHeight;
+    this.land = this.w > this.h && this.h <= 560; // téléphone couché : panneaux sur le côté
+    if (this.sheet?.classList.contains('open')) this._shift();
+    else if (this.rig) this.rig.shiftTo = this.rig.shiftXTo = 0;
   }
 
   toast(msg, icon = '', kind = '') {
@@ -259,7 +274,7 @@ export class HUD {
       const behind = s.z > 1;
       let x = (s.x * 0.5 + 0.5) * this.w, y = (-s.y * 0.5 + 0.5) * this.h;
       if (behind) { x = this.w - x; y = this.h * 0.8; }
-      const cx = clamp(x, 34, this.w - 34), cy = clamp(y, 190, this.h - 130);
+      const cx = clamp(x, 34, this.w - 34), cy = this.land ? clamp(y, 120, this.h - 90) : clamp(y, 190, this.h - 130);
       p.edge = behind || Math.abs(cx - x) > 1 || Math.abs(cy - y) > 1;
       p.el.classList.toggle('edge', p.edge);
       p.el.style.display = busy ? 'none' : '';
@@ -374,6 +389,7 @@ export class HUD {
   }
 
   selectVisitor(v) {
+    this._nav('visitor' + v.id, () => { if (!v.alive) throw 0; this.selectVisitor(v); });
     this.sel = null;
     this._open(`<header><span class="ico">⛷️</span><h2>${esc(this._vname(v))}<div class="mini">${SKILL_LABEL[v.skill]}</div></h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><div class="grid num" id="v-l"></div><div class="box" id="v-b"></div><button class="big alt" id="v-f">🎥 Suivre</button></div>`, 'info');
     const f = this.sheet.querySelector('#v-f');
@@ -442,6 +458,7 @@ export class HUD {
 
   // ─── skier ───
   openSki() {
+    this._nav('ski', () => this.openSki());
     const g = this.g;
     const M = ['▫️', '🥉', '🥈', '🥇'];
     this._open('<header><span class="ico">🎮</span><h2>Quelle piste veux-tu skier ?</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"></div>', 'ski');
@@ -602,24 +619,92 @@ export class HUD {
   }
 
   // ────────── panneaux ──────────
+  /**
+   * Historique des menus : à appeler au début de chaque écran.
+   * @param key  identifiant de l'écran (le même écran rafraîchi ne s'empile pas)
+   * @param again  rouvre cet écran
+   */
+  _nav(key, again) {
+    const open = this.sheet.classList.contains('open');
+    const top = open ? this.sheet.querySelector('.body')?.scrollTop || 0 : 0;
+    this._scroll = 0;
+    if (!this._backing) {
+      if (!open || !this.navCur) this.navStack = [];
+      else if (this.navCur.key === key) this._scroll = top;
+      else {
+        this.navCur.scroll = top;
+        const i = this.navStack.findIndex((x) => x.key === key);
+        if (i >= 0) this.navStack.length = i;
+        else this.navStack.push(this.navCur);
+        if (this.navStack.length > 10) this.navStack.shift();
+      }
+    }
+    this.navCur = { key, again, scroll: 0 };
+  }
+
+  /** laisse visible ce qu'on regarde, au-dessus ou à côté du panneau */
+  _shift() {
+    this.rig.shiftTo = this.h > this.w ? (this.sheet.offsetHeight / this.h) * 0.46 : 0;
+    this.rig.shiftXTo = this.land ? (this.sheet.offsetWidth / this.w) * 0.5 : 0;
+  }
+
+  _reopen(p) {
+    this._backing = true;
+    try { p.again(); } catch { this._backing = false; return false; }
+    this._backing = false;
+    const b = this.sheet.querySelector('.body');
+    if (b && this.sheet.classList.contains('open')) b.scrollTop = p.scroll;
+    return true;
+  }
+
+  /** revient à l'écran précédent (ou ferme s'il n'y en a pas) */
+  goBack() {
+    for (;;) {
+      const p = this.navStack?.pop();
+      if (!p) { this.closeSheet(); return; }
+      if (this._reopen(p)) return;
+    }
+  }
+
+  /** mémorise l'écran ouvert avant de passer en mode tracé ou placement ; renvoie de quoi y revenir */
+  keepNav() {
+    if (!this.sheet.classList.contains('open') || !this.navCur) return null;
+    const cur = { ...this.navCur, scroll: this.sheet.querySelector('.body')?.scrollTop || 0 };
+    const stack = [...(this.navStack || [])];
+    return () => { this.navStack = stack; if (!this._reopen(cur)) this.goBack(); };
+  }
+
   _open(html, mode) {
     this._clearGhost();
     this.mode = mode;
     this.sheet.innerHTML = html;
     this.sheet.classList.add('open');
+    this.sheet.classList.toggle('night', mode === 'talents');
+    if (this.navStack?.length) {
+      const b = el('back', '', 'button');
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>';
+      b.setAttribute('aria-label', 'Retour');
+      b.addEventListener('click', () => { sfx('click'); this.goBack(); });
+      this.sheet.querySelector('header')?.prepend(b);
+    }
+    const body = this.sheet.querySelector('.body');
+    const keep = this._scroll;
+    if (body && keep) queueMicrotask(() => { body.scrollTop = keep; });
     this.bottom.classList.add('hide');
     this.live = null;
-    this.rig.shiftTo = this.h > this.w ? (this.sheet.offsetHeight / this.h) * 0.46 : 0;
+    this._shift();
     const c = this.sheet.querySelector('.close');
     if (c) c.addEventListener('click', () => { sfx('click'); this.closeSheet(); });
     this._refreshPins();
   }
 
   closeSheet() {
+    this.navStack = [];
+    this.navCur = null;
     this._clearGhost();
     this.sheet.classList.remove('open');
     this.bottom.classList.remove('hide');
-    this.rig.shiftTo = 0;
+    this.rig.shiftTo = this.rig.shiftXTo = 0;
     this.mode = null;
     this.sel = null;
     this.live = null;
@@ -651,59 +736,6 @@ export class HUD {
     }
   }
 
-  // ─── construire ───
-  openBuild() {
-    this.sel = null;
-    this._open(`
-      <header><span class="ico">🏗️</span><h2>Construire</h2><b class="pill num" data-money></b><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="tabs">
-        <button data-t="village">Village</button><button data-t="lift">Remontées</button><button data-t="slope">Pistes</button><button data-t="massif">Agrandir</button>
-      </div><div class="body"></div>`, 'build');
-    this.sheet.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.tab = b.dataset.t; this._fillBuild(); }));
-    this._fillBuild();
-  }
-
-  _fillBuild() {
-    const g = this.g;
-    this.sheet.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === this.tab));
-    let items = [];
-    if (this.tab === 'massif') { this._fillMassifs(); return; }
-    if (this.tab === 'village') { this._fillTown(); return; }
-    else if (this.tab === 'lift') items = Object.keys(LIFTS).map((id) => g.info('lift', id));
-    else items = Object.keys(SLOPES).map((id) => g.info('slope', id));
-    items = items.filter((i) => !(i.kind === 'slope' && i.def.bundled && !i.level));
-    const rank = (i) => (i.level ? 3 : i.reqOk ? 0 : 1);
-    items.sort((a, b) => rank(a) - rank(b) || a.cost - b.cost);
-    const body = this.sheet.querySelector('.body');
-    body.innerHTML = '';
-    if (this.tab !== 'village') {
-      const sl = this.tab === 'slope';
-      const c = el('card hero', `<span class="ico">✏️</span><span class="txt"><b>${sl ? 'Trace ta propre piste' : 'Installe ta remontée'}</b><p>${sl ? 'Dessine-la au doigt, du sommet au village. Autant que tu veux !' : 'Choisis le bas et le sommet, n’importe où sur la montagne.'}</p></span><span class="price">GO</span>`, 'button');
-      c.addEventListener('click', () => { sfx('click'); if (sl) this.draw.startSlope(); else this.draw.startLift(); });
-      body.append(c);
-    }
-    for (const i of items) {
-      const can = g.state.money >= i.cost;
-      const c = el('card' + (!i.level && !i.reqOk ? ' locked' : ''), '', 'button');
-      const right = i.level
-        ? `<span class="price done">Niv. ${i.level}${i.level === 5 ? ' max' : ''}</span>`
-        : i.reqOk ? `<span class="price num ${can ? '' : 'no'}">${fmtMoney(i.cost)}</span>` : '<span class="price no">🔒</span>';
-      const sub = !i.level && !i.reqOk ? `Nécessite : ${i.req.massif ? MASSIFS[i.req.massif].name : LIFTS[i.req.lift].name}` : i.desc;
-      let extra = '';
-      if (i.kind === 'lift' && !i.level) {
-        const inc = i.def.slopes.filter((s) => SLOPES[s].bundled).map((s) => SLOPES[s].name);
-        if (inc.length) extra = `<span class="tag">Piste offerte : ${esc(inc.join(', '))}</span>`;
-      }
-      if (!i.level && i.reqOk && i.def.appeal) extra += `<span class="tag">+${lv(i.def.appeal, 1)} attractivité</span>`;
-      if (!i.level && i.reqOk && i.kind === 'slope') extra += `<span class="tag">+${DIFF[i.def.diff].appeal} attractivité</span>`;
-      c.innerHTML = `<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${esc(sub)}</p>${extra}</span>${right}`;
-      c.addEventListener('click', () => { sfx('click'); this.select(i.kind, i.id); });
-      this._cardHover(c, i.kind, i.id);
-      body.append(c);
-    }
-    this.live = null;
-  }
-
   // ─── massifs ───
   _fillMassifs() {
     const g = this.g;
@@ -723,6 +755,7 @@ export class HUD {
   }
 
   selectMassif(id) {
+    this._nav('massif' + id, () => this.selectMassif(id));
     const g = this.g;
     const i = g.massifInfo(id);
     const M = i.def;
@@ -755,6 +788,7 @@ export class HUD {
   // ─── fiche d'un élément ───
   select(kind, id, stay = false) {
     if (kind === 'massif') { this.selectMassif(id); return; }
+    this._nav(kind + ':' + id, () => this.select(kind, id));
     const g = this.g;
     const i = g.info(kind, id);
     this.sel = { kind, id };
@@ -871,6 +905,7 @@ export class HUD {
 
   // ─── objectifs ───
   openGoals() {
+    this._nav('goals', () => this.openGoals());
     const S = this.g.state;
     const done = (o) => S.objectives.includes(o.id);
     const list = [...OBJECTIVES.filter((o) => !done(o)), ...OBJECTIVES.filter(done)];
@@ -880,6 +915,7 @@ export class HUD {
 
   // ─── bilan ───
   openStats() {
+    this._nav('stats', () => this.openStats());
     const g = this.g, S = g.state;
     this._open('<header><span class="ico">📊</span><h2>Bilan de la station</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body"><div id="st"></div></div>', 'stats');
     let last = '';
@@ -923,6 +959,7 @@ export class HUD {
 
   // ─── réglages ───
   openSettings() {
+    this._nav('settings', () => this.openSettings());
     const S = this.g.state;
     this._open(`<header><span class="ico">⚙️</span><h2>Réglages</h2><button class="close" aria-label="Fermer">✕</button></header>
       <div class="body">
@@ -932,6 +969,10 @@ export class HUD {
         ${isIOS && !standalone ? '<div class="sec">Plein écran</div><div class="box"><div class="kv"><span>📲 Safari</span><b>Partager → Écran d’accueil</b></div></div>' : ''}
         <div class="sec">Commandes</div>
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div>
+        <div class="sec">Ma partie</div>
+        <p class="desc">La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.</p>
+        <div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><button class="big alt" id="o-bak">🕘 Copies de secours</button>
+        <div class="sec">Danger</div>
         <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
@@ -952,6 +993,9 @@ export class HUD {
       this.g.save();
       e.target.blur();
     });
+    q('o-exp').addEventListener('click', () => { sfx('click'); this.openExport(); });
+    q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
+    q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
     let armed = false;
     q('o-reset').addEventListener('click', (e) => {
       if (!armed) { armed = true; e.target.textContent = 'Tout effacer ? Touche encore pour confirmer'; return; }
@@ -1008,4 +1052,5 @@ export class HUD {
 }
 
 installMenus(HUD);
+installBuild(HUD);
 export { BUILDINGS };
