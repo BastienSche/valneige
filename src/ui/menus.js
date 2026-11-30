@@ -176,7 +176,7 @@ const METHODS = {
     const got = (S.flags.decor ||= {});
     const prize = ['sapin', 'balloon', 'groomer', 'portique'].includes(key) && got[key] !== S.day;
     const gain = Math.round(G.fairPrice() * 2.5);
-    this._open(`<header><span class="ico">${D[0]}</span><h2>${D[1]}</h2>${CLOSE}</header><div class="body">${prize ? `<button class="big num" id="d-get">🎁 Surprise du jour · +${fmtMoney(gain)}</button>` : ''}${key === 'balloon' ? '<button class="big alt" id="d-pub">📣 Faire de la publicité</button>' : ''}${key === 'front' ? '<button class="big alt" id="d-lift">🚠 Installer une remontée</button>' : ''}<p class="desc top">${D[2]}</p>${rows.length ? `<div class="box">${rows.map(([a, b]) => kv(a, b)).join('')}</div>` : ''}</div>`, 'info');
+    this._open(`<header><span class="ico">${D[0]}</span><h2>${D[1]}</h2>${CLOSE}</header><div class="body">${prize ? `<button class="big num" id="d-get">🎁 Surprise du jour · +${fmtMoney(gain)}</button>` : ''}${key === 'balloon' ? '<button class="big alt" id="d-pub">📣 Faire de la publicité</button>' : ''}${key === 'front' ? '<button class="big alt" id="d-lift">🚠 Installer une remontée</button>' : ''}<p class="desc lead">${D[2]}</p>${rows.length ? `<div class="box">${rows.map(([a, b]) => kv(a, b)).join('')}</div>` : ''}</div>`, 'info');
     this.sheet.querySelector('#d-get')?.addEventListener('click', () => { got[key] = S.day; G.earn('bonus', gain); sfx('win'); this.closeSheet(); this.banner('+' + fmtMoney(gain), D[1], D[0]); });
     this.sheet.querySelector('#d-pub')?.addEventListener('click', () => { sfx('click'); this.openStats(); });
     this.sheet.querySelector('#d-lift')?.addEventListener('click', () => { sfx('click'); this.draw.startLift(); });

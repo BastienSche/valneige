@@ -17,7 +17,7 @@ import { placeError } from './place.js';
 import { tileRect, clearQuote } from './clear.js';
 import { backup, backups, healthy, repair } from './saves.js';
 import { note } from './journal.js';
-import { tricheTick } from './triche.js'; // triche
+import { tricheTick, niveau } from './triche.js'; // triche
 import { limitOf, goldGate, copyWeight, refreshCombos, COMBOS } from './advisor.js';
 
 const OPT0 = {};
@@ -879,7 +879,7 @@ export class Game {
 
   // ────────── déblocages ──────────
   /** meilleur niveau atteint, toutes stations confondues */
-  lvlAll() { return Math.max(this.state.level, ...Object.values(meta.stats).map((x) => x.level || 0)); }
+  lvlAll() { return Math.max(niveau(this.state), ...Object.values(meta.stats).map((x) => x.level || 0)); }
   can(tool) { return this.lvlAll() >= UNLOCK.tool[tool]; }
   unlockOf(kind, key) {
     if (kind === 'plot') return UNLOCK.plot[key] || 1;
@@ -888,12 +888,12 @@ export class Game {
     if (!d || d.custom || d.massif || d.bundled) return 1;
     return (kind === 'lift' ? UNLOCK.lift[d.type] : UNLOCK.slope[d.diff]) || 1;
   }
-  /** ce qui manque pour construire : « niveau 4 », un nom de remontée… ou rien */
+  /** ce qui manque pour construire : « niveau 4 », un nom de remontée, les deux… ou rien */
   needOf(kind, key, req) {
-    const n = this.unlockOf(kind, key);
-    if (this.lvlAll() < n) return `niveau ${n}`;
-    if (this.reqOk(req)) return '';
-    return (req.massif && !this.state.massifs[req.massif] ? MASSIFS[req.massif]?.name : LIFTS[req.lift]?.name) || 'plus tard';
+    const n = this.unlockOf(kind, key), out = [];
+    if (this.lvlAll() < n) out.push(`niveau ${n}`);
+    if (!this.reqOk(req)) out.push((req.massif && !this.state.massifs[req.massif] ? MASSIFS[req.massif]?.name : LIFTS[req.lift]?.name) || 'plus tard');
+    return out.join(' + ');
   }
   /** nouveautés d'un niveau : [icône, nom] */
   unlocksAt(n) {

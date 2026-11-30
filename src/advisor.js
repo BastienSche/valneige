@@ -1,6 +1,7 @@
 // Limites par établissement, combos (synergies) et conseils d'achat.
 import { BUILDINGS, LIFTS, SLOPES, MASSIFS, DIFF, FUN, T_CLOSE, T_OPEN } from './config.js';
 import { clearQuote, freeTiles } from './clear.js';
+import { niveau } from './triche.js'; // triche
 import { STATIONS, ORDER } from './stations.js';
 import { meta } from './meta.js';
 import { fmtMoney, fmtShort } from './util.js';
@@ -19,7 +20,7 @@ export function limitOf(g, type) {
   const L = LIMITS[type];
   if (!L) return { n: 99, max: 99, next: '' };
   const [base, per, dis, max] = L;
-  const lvl = g.state.level, land = g.land(), d = Math.min(3, Math.floor(land / 8));
+  const lvl = niveau(g.state), land = g.land(), d = Math.min(3, Math.floor(land / 8));
   const n = Math.min(max, base + (per ? Math.floor((lvl - 1) / per) : 0) + dis * d);
   let next = '';
   if (n < max) {
@@ -31,7 +32,7 @@ export function limitOf(g, type) {
   return { n, max, next };
 }
 /** niveau de station exigé pour le prochain niveau d'or (0 si libre) */
-export const goldGate = (g, level) => (level >= 5 && g.state.level < level ? level : 0);
+export const goldGate = (g, level) => (level >= 5 && niveau(g.state) < level ? level : 0);
 /** un deuxième exemplaire identique attire moins */
 export const copyWeight = (k) => Math.max(0.35, 1 - 0.17 * k);
 

@@ -3,13 +3,13 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
-import { tricheOn, tricheToggle } from '../triche.js'; // triche
+import { tricheOn, tricheToggle, tricheNiveau, niveau } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
 import { ORDER } from '../stations.js';
 import { installMenus } from './menus.js';
-import { installBuild } from './build.js';
+import { lockTag, installBuild } from './build.js';
 import { advise, CAT_LABEL } from '../advisor.js';
 import { questDef } from '../progress.js';
 import { ECON, UNLOCK } from '../config.js';
@@ -122,6 +122,15 @@ export class HUD {
       this._speedUI();
     }));
     this._speedUI();
+  }
+
+  /** ce que débloque chaque niveau : les prochains d'abord */
+  _unlockHtml() {
+    const g = this.g, cur = g.lvlAll(), rows = [];
+    for (let n = 2; n <= 30; n++) { const L = g.unlocksAt(n); if (L.length) rows.push([n, L]); }
+    const next = rows.filter(([n]) => n > cur), done = rows.filter(([n]) => n <= cur);
+    const row = ([n, L]) => `<div class="unlrow${n <= cur ? ' ok' : ''}"><b class="num">${n <= cur ? '✔' : ''} Niv. ${n}</b><div>${L.map(([ic, t]) => `<span>${ic} ${esc(t)}</span>`).join('')}</div></div>`;
+    return `${next.length ? next.map(row).join('') : '<p class="desc center">Tout est débloqué !</p>'}${done.length ? `<div class="sec">Déjà débloqué</div>${done.reverse().map(row).join('')}` : ''}`;
   }
 
   /** nouveautés débloquées par le niveau, quand le joueur n'est pas occupé */
@@ -524,7 +533,7 @@ export class HUD {
     if (!this._advT || now - this._advT > 4000) { this._advT = now; const list = advise(g); this._adv = new Set(list.filter((o) => o.ok && o.act.t === 'sel').map((o) => o.act.kind + ':' + o.act.id)); this.$('b-abadge').textContent = list.filter((o) => o.ok && o.score >= 80).length || ''; }
     const kinds = new Set(), recent = g.state.recent || [];
     const typeOf = (p) => (p.kind === 'plot' ? g.world.plots[p.id]?.type : p.kind + p.id);
-    const ups = this.pins.map((p) => [p, g.info(p.kind, p.id).upCost]).filter((x) => x[1] != null && x[1] <= g.state.money && g.info(x[0].kind, x[0].id).level < Math.max(5, g.state.level))
+    const ups = this.pins.map((p) => [p, g.info(p.kind, p.id).upCost]).filter((x) => x[1] != null && x[1] <= g.state.money && g.info(x[0].kind, x[0].id).level < Math.max(5, niveau(g.state)))
       .sort((a, b) => this._adv.has(b[0].kind + ':' + b[0].id) - this._adv.has(a[0].kind + ':' + a[0].id) || recent.filter((k) => k === typeOf(a[0])).length - recent.filter((k) => k === typeOf(b[0])).length || a[1] - b[1])
       .filter(([p]) => { const t = typeOf(p); if (kinds.has(t)) return false; kinds.add(t); return true; }).slice(0, 4).map((x) => x[0]);
     const buys = this.pins.map((p) => [p, g.info(p.kind, p.id)]).filter(([, i]) => !i.level && i.reqOk && i.cost > 0 && i.cost <= g.state.money).sort((a, b) => b[1].cost - a[1].cost).slice(0, 4).map((x) => x[0]);
@@ -643,7 +652,7 @@ export class HUD {
     this.shown = this.shown === undefined ? S.money : this.shown + (S.money - this.shown) * 0.45;
     if (Math.abs(this.shown - S.money) < 2) this.shown = S.money;
     $('h-money').textContent = fmtMoney(this.shown);
-    $('h-ln').textContent = S.level;
+    $('h-ln').textContent = S.tricheNiv ? '∞' : S.level; // triche
     $('h-xp').style.strokeDashoffset = 100 - clamp((S.xp / xpFor(S.level)) * 100, 0, 100);
     $('h-boost').textContent = S.boost > 0 ? `⚡ ×2 · ${Math.ceil(S.boost)} s` : '';
     $('h-money').closest('.chip').classList.toggle('neg', S.money < 0);
@@ -848,7 +857,7 @@ export class HUD {
       const i = g.massifInfo(id);
       const can = g.state.money >= i.cost;
       const c = el('card massif' + (i.level ? ' own' : i.reqOk ? '' : ' locked'), '', 'button');
-      const right = i.level ? '<span class="price done">✔ À toi</span>' : i.reqOk ? `<span class="price num ${can ? '' : 'no'}">${fmtMoney(i.cost)}</span>` : '<span class="price no">🔒</span>';
+      const right = i.level ? '<span class="price done">✔ À toi</span>' : i.reqOk ? `<span class="price num ${can ? '' : 'no'}">${fmtMoney(i.cost)}</span>` : `<span class="price no lk">🔒<small>${esc(lockTag(i.need))}</small></span>`;
       c.innerHTML = `<span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p>${esc(!i.level && !i.reqOk ? 'Nécessite : ' + i.need : i.desc)}</p>${i.reqOk && !i.level ? `<span class="tag">+${i.def.appeal} attractivité</span> <span class="tag">+${i.def.slopes} pistes</span> <span class="tag">+${i.def.skiers} skieurs</span>` : ''}</span>${right}`;
       c.addEventListener('click', () => { sfx('click'); this.selectMassif(id); });
       body.append(c);
@@ -870,7 +879,7 @@ export class HUD {
     let html = `<header><span class="ico">${i.icon}</span><h2>${esc(i.name)}</h2><button class="close" aria-label="Fermer">✕</button></header><div class="body">`;
     if (i.level) html += M.hub ? '<button class="big orange" id="m-lift">🚠 Installer une remontée ici</button><button class="big alt" id="m-slope">✏️ Tracer une piste</button>' : '<button class="big alt" id="m-slope">✏️ Tracer une piste</button>';
     else html += i.reqOk ? '<button class="big num" id="m-buy"></button>' : `<button class="big no">🔒 Nécessite : ${esc(i.need)}</button>`;
-    html += `<p class="desc top">${esc(i.desc)}</p><div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+    html += `<p class="desc lead">${esc(i.desc)}</p><div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
     this._open(html + '</div>', 'info');
     this.sel = { kind: 'massif', id };
     if (!i.level) g.world.ghostMassif(id, true);
@@ -919,7 +928,7 @@ export class HUD {
     const todo = OBJECTIVES.filter((o) => !done(o)), fini = OBJECTIVES.filter(done);
     const row = (o) => `<div class="card slim ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtShort(o.reward)}</span></div>`;
     this._open(`<header><span class="ico">🎯</span><h2>Objectifs · ${S.objectives.length}/${OBJECTIVES.length}</h2><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > 6 ? `<p class="desc center">et ${todo.length - 6} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis du jour">${this._questHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
+      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > 6 ? `<p class="desc center">et ${todo.length - 6} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis">${this._questHtml()}</section><section data-tab="🔓 Niveaux">${this._unlockHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
   }
 
   // ─── bilan ───
@@ -977,7 +986,7 @@ export class HUD {
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
-        <button class="big alt" id="o-triche"></button><button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
+        <div class="row2"><button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button></div><button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
@@ -985,7 +994,9 @@ export class HUD {
       q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
       q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
       q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
-      q('o-triche').textContent = tricheOn(S) ? '🧪 Argent illimité : activé' : '🧪 Argent illimité : coupé'; // triche
+      q('o-niv').textContent = `🧪 Niveau ∞ : ${S.tricheNiv ? 'activé' : 'coupé'}`; // triche
+      q('o-niv').classList.toggle('orange', !!S.tricheNiv); // triche
+      q('o-triche').textContent = `🧪 Argent ∞ : ${tricheOn(S) ? 'activé' : 'coupé'}`; // triche
       q('o-triche').classList.toggle('orange', tricheOn(S)); // triche
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
     };
@@ -1006,6 +1017,7 @@ export class HUD {
     q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
     q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
+    q('o-niv').addEventListener('click', () => { tricheNiveau(this.g); sfx(S.tricheNiv ? 'win' : 'click'); ui(); this._speedUI(); this.toast(S.tricheNiv ? 'Niveau illimité activé' : `Retour au niveau ${S.level}`, '🧪', 'gold'); this._refreshPins(); }); // triche
     q('o-triche').addEventListener('click', () => { tricheToggle(this.g); this.shown = S.money; sfx(tricheOn(S) ? 'win' : 'click'); ui(); this.toast(tricheOn(S) ? 'Argent illimité activé' : 'Argent normal rendu', '🧪', 'gold'); this._refreshPins(); }); // triche
     let armed = false;
     q('o-reset').addEventListener('click', (e) => {

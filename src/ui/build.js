@@ -7,6 +7,8 @@ import { COMBOS, CAT_LABEL, starsOf, stepFor, comboGain, combosFor, advise, gold
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const CAT_ICON = { service: '🎟️', food: '🍽️', lodging: '🛏️', fun: '🎳', deco: '⛲', all: '✨' };
 const CAT_SHORT = { all: 'Tout', service: 'Services', food: 'Restos', lodging: 'Hôtels', fun: 'Loisirs', deco: 'Déco' };
+/** « Niv. 5 » si c'est une question de niveau, sinon ce qui manque */
+export const lockTag = (need) => { const m = /niveau (\d+)/.exec(need); return m ? `Niv. ${m[1]}` : need; };
 const lvl = (n) => (n > 5 ? `★ ${n - 5}` : `Niv. ${n}`);
 
 const METHODS = {
@@ -242,7 +244,7 @@ const METHODS = {
       rows.push(['Attractivité', '+' + (kind === 'slope' ? d.appealV ?? DIFF[d.diff].appeal : lv(d.appeal, 1))], ['Entretien / jour', fmtMoney(kind === 'slope' ? 8 * ECON.mult : lv(d.upkeep, 1))]);
       const blocked = kind === 'plot' && W.plots[id].blocked;
       h += i.reqOk && blocked ? `<button class="big num${S.money >= g.typeInfo(type).cost ? '' : ' no'}" id="s-place">📍 Choisir l’endroit · ${fmtMoney(g.typeInfo(type).cost)}</button>` : i.reqOk ? `<button class="big num" id="s-buy"></button>${free ? '<div class="acts"><button id="s-place"><i>📍</i>Choisir un autre endroit</button></div>' : ''}` : `<button class="big no">🔒 Nécessite : ${esc(i.need)}</button>`;
-      h += `<p class="desc top">${esc(i.desc)}</p>${this._links(links)}<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
+      h += `<p class="desc lead">${esc(i.desc)}</p>${this._links(links)}<div class="box">${rows.map(([a, b]) => `<div class="kv"><span>${a}</span><b class="num">${esc(b)}</b></div>`).join('')}</div>`;
     } else {
       h += '<section data-tab="⚡ Gérer"><div class="grid num" id="s-live"></div>';
       if (kind === 'plot' && d.kind === 'ticket') h += '<div class="stepper"><button id="p-" aria-label="Baisser le prix">−</button><div class="v num"><b id="p-v"></b><small id="p-h"></small></div><button id="p+" aria-label="Augmenter le prix">+</button></div>';
@@ -365,7 +367,7 @@ const METHODS = {
         const tags = [`💖 +${d.appeal[0]}`, d.capacity && `${d.kind === 'lodging' ? '🛏️' : '🅿️'} ${d.capacity[0]}`, d.slots && `👥 ${d.slots[0]}`, d.price && `💶 ${fmtShort(d.price[0])}`].filter(Boolean);
         c.innerHTML = `<span class="ico">${i.icon}${i.count ? `<em class="num">${i.count}</em>` : ''}</span>
           <span class="txt"><b>${esc(i.name)}${hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
-          ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : `<span class="price no lk">🔒<small>${esc(need.startsWith('niveau') ? 'Niv. ' + need.slice(7) : need)}</small></span>`}
+          ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : `<span class="price no lk">🔒<small>${esc(lockTag(need))}</small></span>`}
           ${i.reqOk ? `<div class="prog num"><i><i style="width:${Math.min(100, (i.count / i.limit.n) * 100)}%"></i></i><b>${i.count} / ${i.limit.n}</b><small>${i.full ? (i.limit.next ? '🔓 +1 avec ' + esc(i.limit.next) : 'Maximum atteint') : i.limit.n < i.limit.max && i.limit.next ? 'jusqu’à ' + i.limit.max : ''}</small></div>` : ''}
           ${ids.length ? this._pills(ids.map((id, k) => { const n = g.info('plot', id), f = g.facilities[id]; return d.kind === 'deco' ? { id, t: `n° ${k + 1}` } : { id, t: lvl(n.level), s: f?.today.revenue ? fmtShort(f.today.revenue) : '', up: n.upCost != null && n.upCost <= S.money }; })) : ''}`;
         this._bindPills(c, 'plot');
@@ -385,7 +387,10 @@ const METHODS = {
       }
     }
     const more = cats.reduce((a, c) => a + Math.max(0, Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === c && g.typeInfo(t).need).length - 2), 0);
-    if (more) body.insertAdjacentHTML('beforeend', `<p class="desc center">🔒 ${more} autre${more > 1 ? 's' : ''} à débloquer en montant de niveau</p>`);
+    if (more) {
+      const L = cats.flatMap((c) => Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === c).map((t) => g.typeInfo(t)).filter((i) => i.need).sort((a, b) => a.unlock - b.unlock).slice(2)).sort((a, b) => a.unlock - b.unlock);
+      body.insertAdjacentHTML('beforeend', `<div class="sec">🔒 À débloquer<b class="num">${L.length}</b></div><div class="locks num">${L.map((i) => `<span><em>${esc(lockTag(i.need))}</em>${i.icon} ${esc(i.name)}</span>`).join('')}</div>`);
+    }
     if (this.bcat === 'all' || this.bcat === 'food') {
       const mtn = PLOTS.filter((p) => p.mountain);
       if (mtn.length) body.insertAdjacentHTML('beforeend', '<div class="sec">🏔️ En altitude</div>');
@@ -404,7 +409,7 @@ const METHODS = {
     }
     const c = document.createElement('div');
     c.className = 'bcard' + (i.level ? ' has' : i.reqOk ? '' : ' locked');
-    c.innerHTML = `<button class="go"><span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p class="num">${esc(i.level ? this._glance(i) : i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags}</span>` : ''}</span></button>${i.level ? `<span class="price done num">${lvl(i.level)}</span>` : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>Voir</small></button>` : `<span class="price no lk">🔒<small>${esc(need.startsWith('niveau') ? 'Niv. ' + need.slice(7) : need)}</small></span>`}`;
+    c.innerHTML = `<button class="go"><span class="ico">${i.icon}</span><span class="txt"><b>${esc(i.name)}</b><p class="num">${esc(i.level ? this._glance(i) : i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags}</span>` : ''}</span></button>${i.level ? `<span class="price done num">${lvl(i.level)}</span>` : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>Voir</small></button>` : `<span class="price no lk">🔒<small>${esc(lockTag(need))}</small></span>`}`;
     c.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.select(i.kind, i.id); }));
     this._cardHover(c, i.kind, i.id);
     body.append(c);
