@@ -54,18 +54,20 @@ jobs:
           xcrun simctl spawn "$UDID" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->exps" host.exp.Exponent
 
       - name: Ouvrir le jeu et capturer
+        timeout-minutes: 14
         run: |
           mkdir -p shots
           (cd expo-app && CI=1 npx expo start --go --no-dev --minify --localhost > ../expo.log 2>&1 &)
-          for i in $(seq 60); do curl -s -o /dev/null http://localhost:8081/status && break; sleep 2; done
-          curl -s -H 'expo-platform: ios' http://localhost:8081/ | head -c 300; echo
-          URL=$(curl -s -H 'expo-platform: ios' http://localhost:8081/ | python3 -c "import json,sys; print(json.load(sys.stdin)['launchAsset']['url'])")
+          for i in $(seq 60); do curl -s --max-time 5 -o /dev/null http://localhost:8081/status && break; sleep 2; done
+          curl -s --max-time 120 -H 'expo-platform: ios' http://localhost:8081/ | head -c 300; echo
+          URL=$(curl -s --max-time 120 -H 'expo-platform: ios' http://localhost:8081/ | python3 -c "import json,sys; print(json.load(sys.stdin)['launchAsset']['url'])")
           curl -s --max-time 300 -o /dev/null -w 'paquet %{http_code} %{size_download} octets\n' "$URL"
-          xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
+          date; xcrun simctl openurl "$UDID" exp://127.0.0.1:8081; date
           SECONDS=0
           for t in 12 25 50 80 120; do
             while [ $SECONDS -lt $t ]; do sleep 1; done
             xcrun simctl io "$UDID" screenshot "shots/$t.png" > /dev/null 2>&1 || true
+            echo "capture $t ($SECONDS s)"
           done
           xcrun simctl terminate "$UDID" host.exp.Exponent || true
           sleep 3
