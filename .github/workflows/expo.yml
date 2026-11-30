@@ -57,24 +57,29 @@ jobs:
         timeout-minutes: 14
         run: |
           mkdir -p shots
-          (cd expo-app && CI=1 npx expo start --go --no-dev --minify --localhost > ../expo.log 2>&1 &)
+          # garde-fou : la machine de GitHub a peu de mémoire, on arrête tout avant qu'elle ne se bloque
+          ( sleep 480; echo "garde-fou" >> expo.log; pkill -f "expo start"; xcrun simctl shutdown all ) > /dev/null 2>&1 &
+          (cd expo-app && CI=1 NODE_OPTIONS=--max-old-space-size=1200 npx expo start --go --no-dev --minify --localhost --max-workers 1 > ../expo.log 2>&1 &)
           for i in $(seq 60); do curl -s --max-time 5 -o /dev/null http://localhost:8081/status && break; sleep 2; done
-          curl -s --max-time 120 -H 'expo-platform: ios' http://localhost:8081/ | head -c 300; echo
           URL=$(curl -s --max-time 120 -H 'expo-platform: ios' http://localhost:8081/ | python3 -c "import json,sys; print(json.load(sys.stdin)['launchAsset']['url'])")
-          curl -s --max-time 300 -o /dev/null -w 'paquet %{http_code} %{size_download} octets\n' "$URL"
-          date; xcrun simctl openurl "$UDID" exp://127.0.0.1:8081; date
-          SECONDS=0
-          for t in 12 25 50 80 120; do
-            while [ $SECONDS -lt $t ]; do sleep 1; done
-            xcrun simctl io "$UDID" screenshot "shots/$t.png" > /dev/null 2>&1 || true
-            echo "capture $t ($SECONDS s)"
-          done
+          curl -s --max-time 200 -o /dev/null -w 'paquet %{http_code} %{size_download} octets\n' "$URL"
+          shot() {
+            echo "$1 à $(date +%T), $(memory_pressure -Q 2>/dev/null | tail -1)" | tee -a shots/journal.txt
+            ps -Ao rss=,pcpu=,comm= | sort -rn | head -5 >> shots/journal.txt
+            perl -e 'alarm 25; exec @ARGV' xcrun simctl io "$UDID" screenshot "shots/$1.png" > /dev/null 2>&1 || echo "  pas de capture" | tee -a shots/journal.txt
+          }
+          ouvrir() { perl -e 'alarm 60; exec @ARGV' xcrun simctl openurl "$UDID" exp://127.0.0.1:8081 || true; }
+          ouvrir
+          sleep 15; shot a15
+          sleep 25; shot a40
+          sleep 25; shot a65
           xcrun simctl terminate "$UDID" host.exp.Exponent || true
           sleep 3
-          xcrun simctl openurl "$UDID" exp://127.0.0.1:8081
-          sleep 70
-          xcrun simctl io "$UDID" screenshot shots/relance.png || true
-          tail -30 expo.log
+          ouvrir
+          sleep 45; shot relance
+          pkill -f "expo start" || true
+          perl -e 'alarm 60; exec @ARGV' xcrun simctl shutdown all || true
+          cat shots/journal.txt; tail -20 expo.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
