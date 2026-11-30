@@ -95,7 +95,13 @@ export function hideSplash() {
 }
 
 /** le jeu s'affiche : l'application Expo peut retirer son écran de chargement */
-export function started() { if (expo) requestAnimationFrame(() => requestAnimationFrame(() => post('ready'))); }
+export function started() {
+  if (!expo) return;
+  let done = false;
+  const go = () => { if (!done) { done = true; post('ready'); } };
+  requestAnimationFrame(() => requestAnimationFrame(go));
+  setTimeout(go, 300);
+}
 
 /** relance le jeu ; dans Expo la page n'a pas d'adresse, c'est l'application qui la recharge */
 export function reload(clean = false) {
