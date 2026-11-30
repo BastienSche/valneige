@@ -1047,3 +1047,23 @@ button { -webkit-user-select: none; user-select: none; }
   .body.shop .gemway { grid-template-columns: 1fr 1fr 1fr; display: grid; }
 }
 @media (orientation: landscape) and (max-height: 560px) { .scard.row .stag { left: auto; right: 8px; transform: none; } }
+
+/* page de commande */
+.order { text-align: center; }
+.order .sico { display: block; font-size: 42px; }
+.order h2 { margin: 2px 0 4px; }
+.order .box { text-align: left; }
+.order .kv.total b { font-size: 20px; color: #14763f; }
+.legal { margin: 2px 0 10px; font-size: 12px; text-align: center; }
+.sper { display: block; margin-top: 3px; font-size: 11px; font-weight: 700; color: var(--ink2); }
+@media (orientation: landscape) and (max-height: 560px) {
+  .order .sico { display: inline-block; font-size: 25px; vertical-align: middle; margin-right: 8px; }
+  .order h2 { display: inline-block; vertical-align: middle; margin: 0; }
+  .order .sub { margin: 2px 0 6px; }
+  .order .box { margin-bottom: 5px; }
+  .order .box.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+  .order .box.duo .total { grid-column: 1 / -1; }
+  .order .legal { margin: 0 0 7px; }
+  .obtns { display: flex; flex-direction: row-reverse; gap: 10px; }
+  .obtns .big { flex: 1; margin: 0; }
+}

@@ -1,7 +1,7 @@
 // Paiements. Un seul point d'entrée, buy(sku), quel que soit le magasin.
 //   vrai    : l'application (host.pay) ou un module branché avec setPayProvider({ buy, restore, prices })
 //   simulé  : boutons de test (Réglages → 🧪 Test), aucun argent n'est débité
-//   aucun   : les boutons affichent « Bientôt »
+//   aucun   : les prix et la page de commande s'affichent, le parcours s'arrête au paiement
 import { PRODUCTS, WORKERS } from './catalog.js';
 import { fauxPaiement } from '../triche.js'; // triche
 

@@ -95,10 +95,7 @@ const METHODS = {
     }
     return c;
   },
-  _eurBtn(sku) {
-    if (!canPay()) return { t: 'Bientôt', cls: 'eur', off: true, go: () => this.toast('Les achats arrivent bientôt', '🛒') };
-    return { t: price(productOf(sku)), cls: 'eur', go: () => this._buy(sku) };
-  },
+  _eurBtn(sku) { return { t: price(productOf(sku)), cls: 'eur', go: () => this._checkout(sku) }; },
   _gemBtn(n, go) { return { t: `💎 ${n}`, cls: 'gem', off: bank.gems < n, go: () => this._spend(n, go) }; },
 
   /** dépense de gemmes ; au-dessus de 100, on demande confirmation */
@@ -111,6 +108,38 @@ const METHODS = {
     this.modal.querySelector('.ok2').addEventListener('click', () => this.modal.classList.remove('open'));
   },
 
+  /** ce que contient un produit, ligne par ligne */
+  _contents(sku) {
+    const p = productOf(sku), w = sku.startsWith('ouvrier_') ? [sku.replace('ouvrier_', '')] : p.workers || [], rows = [];
+    if (p.gems) rows.push(['💎 Gemmes', `+${p.gems}`]);
+    for (const id of w) rows.push([`${WORKERS[id].icon} ${WORKERS[id].name}`, owns(id) ? 'Déjà dans ton équipe' : WORKERS[id].job]);
+    if (p.days) rows.push(['💰 Argent de la station', '+' + fmtMoney(niceMoney(dayProfit(this.g) * p.days))]);
+    if (p.daily) rows.push(['🎿 Chaque jour', `+${p.daily} 💎`], ['📅 Durée', '30 jours, sans renouvellement']);
+    if (p.noads) rows.push(['🚫 Pubs entre les jours', 'Retirées'], ['🎬 Bonus vidéo', 'Sans regarder']);
+    return rows;
+  },
+  /** page de commande : le contenu, le prix, puis le paiement */
+  _checkout(sku) {
+    const p = productOf(sku), rows = this._contents(sku);
+    const apart = sku === 'equipe' ? Object.keys(WORKERS).reduce((a, id) => a + productOf(workerSku(id)).eur, 0) : 0;
+    const per = p.gems && p.kind === 'c' ? `${((p.eur / p.gems) * 100).toFixed(2).replace('.', ',')} € les 100 💎` : '';
+    this._modal(`<div class="order"><span class="sico">${p.icon}</span><h2>${esc(p.name)}</h2>${p.desc ? `<p class="sub">${esc(p.desc)}</p>` : ''}
+      <div class="box${rows.length > 3 ? ' duo' : ''}">${rows.map(([a, v]) => `<div class="kv"><span>${a}</span><b class="num">${esc(v)}</b></div>`).join('')}${apart ? `<div class="kv"><span>Achetés séparément</span><b class="num">${apart.toFixed(2).replace('.', ',')} €</b></div>` : ''}${per ? `<div class="kv"><span>Soit</span><b class="num">${per}</b></div>` : ''}<div class="kv total"><span>Total</span><b class="num">${price(p)}</b></div></div>
+      <p class="desc legal">${p.kind === 'c' ? 'Gemmes ajoutées tout de suite.' : p.kind === 's' ? 'Un seul paiement, aucun abonnement.' : 'Un seul paiement, gardé pour toujours dans tous les mondes.'}</p>
+      <div class="obtns"><button class="big ok">Payer · ${price(p)}</button><button class="big alt ok2">Annuler</button></div></div>`);
+    this.modal.querySelector('.ok2').addEventListener('click', () => this.modal.classList.remove('open'));
+    this.modal.querySelector('.ok').addEventListener('click', () => (canPay() ? this._buy(sku) : this._payStop(sku)));
+  },
+  /** le parcours s'arrête ici tant qu'aucun magasin n'est branché : rien n'est demandé, rien n'est débité */
+  _payStop(sku) {
+    const p = productOf(sku);
+    this._modal(`<div class="order"><span class="sico">🔒</span><h2>Paiement pas encore ouvert</h2><p class="sub">${esc(p.name)} · ${price(p)}</p>
+      <div class="box"><div class="kv"><span>💳 Somme débitée</span><b class="num">0,00 €</b></div><div class="kv"><span>🛒 Les achats</span><b>Arrivent bientôt</b></div></div>
+      <p class="desc legal">En attendant, les gemmes se gagnent en jouant : niveaux, objectifs, médailles, cadeau du jour.</p>
+      <div class="obtns"><button class="big ok">Gagner des gemmes</button><button class="big alt ok2">Retour à la boutique</button></div></div>`);
+    this.modal.querySelector('.ok').addEventListener('click', () => this.openShop('gratuit'));
+    this.modal.querySelector('.ok2').addEventListener('click', () => this.modal.classList.remove('open'));
+  },
   async _buy(sku) {
     const r = await buy(sku);
     if (!r?.ok) { if (r?.reason && r.reason !== 'annulé') this.toast(r.reason === 'refusé' ? 'Paiement refusé' : 'Achat impossible : ' + r.reason, '💳', 'bad'); return; }
@@ -132,7 +161,7 @@ const METHODS = {
     for (const sku of ['depart', 'equipe', 'carte', 'sanspub']) {
       const p = PRODUCTS[sku], done = (p.kind === 'u' && bought(sku)) || (sku === 'equipe' && Object.keys(WORKERS).every(owns));
       const run = sku === 'carte' && seasonOn();
-      body.append(this._scard({ ...p, cls: 'xl' + (p.best ? ' best' : '') + (done ? ' done' : ''), tag: done ? 'Acheté' : run ? `Encore ${seasonDays()} j` : p.tag, extra: sku === 'equipe' ? `<span class="wkrow">${Object.values(WORKERS).map((w) => w.icon).join(' ')}</span>` : '', btns: done ? [{ t: '✔', off: true }] : [this._eurBtn(sku)] }));
+      body.append(this._scard({ ...p, cls: 'xl' + (p.best ? ' best' : '') + (done ? ' done' : ''), tag: done ? 'Acheté' : run ? `Encore ${seasonDays()} j` : p.tag, extra: sku === 'equipe' ? `<span class="wkrow">${Object.values(WORKERS).map((w) => w.icon).join(' ')}</span><span class="sper num">Séparément : ${Object.keys(WORKERS).reduce((a, id) => a + productOf(workerSku(id)).eur, 0).toFixed(2).replace('.', ',')} €</span>` : '', btns: done ? [{ t: '✔', off: true }] : [this._eurBtn(sku)] }));
     }
     body.insertAdjacentHTML('beforeend', '<p class="desc shopnote">Tout se gagne aussi en jouant. Les achats valent dans tous les mondes et restent après une remise à zéro.</p>');
     const r = el('linkbtn', '↩︎ Restaurer mes achats', 'button');
@@ -175,7 +204,7 @@ const METHODS = {
   },
 
   _shopGems(body) {
-    for (const sku in PRODUCTS) if (PRODUCTS[sku].gems && PRODUCTS[sku].kind === 'c') { const p = PRODUCTS[sku]; body.append(this._scard({ ...p, icon: '💎'.repeat(Math.min(3, 1 + Math.floor(p.gems / 900))), cls: 'gempack' + (p.best ? ' best' : ''), btns: [this._eurBtn(sku)] })); }
+    for (const sku in PRODUCTS) if (PRODUCTS[sku].gems && PRODUCTS[sku].kind === 'c') { const p = PRODUCTS[sku]; body.append(this._scard({ ...p, icon: '💎'.repeat(Math.min(3, 1 + Math.floor(p.gems / 900))), cls: 'gempack' + (p.best ? ' best' : ''), extra: `<span class="sper num">${((p.eur / p.gems) * 100).toFixed(2).replace('.', ',')} € les 100</span>`, btns: [this._eurBtn(sku)] })); }
     body.insertAdjacentHTML('beforeend', `<div class="sec">En gagner en jouant</div><div class="box cells gemway"><div class="kv"><span>⬆️ Niveau de station</span><b class="num">+${EARN.level}</b></div><div class="kv"><span>🎯 Objectif</span><b class="num">+${EARN.objective}</b></div><div class="kv"><span>🥇 Médaille d’or</span><b class="num">+${EARN.gold}</b></div><div class="kv"><span>🔗 Combo complet</span><b class="num">+${EARN.combo}</b></div><div class="kv"><span>⭐ Étoile du monde</span><b class="num">+${EARN.star}</b></div><div class="kv"><span>🎁 Cadeau du jour</span><b class="num">+${EARN.daily[0]} à ${EARN.daily.at(-1)}</b></div></div>`);
   },
 
