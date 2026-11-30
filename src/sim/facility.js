@@ -29,7 +29,7 @@ export class Facility {
     this.slots = this.e.model.slots.map((s, i) => {
       const pos = this.e.toWorld(s.x, s.z, 0);
       const g = heightAt(pos.x, pos.z);
-      pos.y = (s.y || 0) > 0.2 ? this.e.pos.y + s.y : g + (s.y || 0);
+      pos.y = (s.y || 0) > 0.2 ? this.e.pos.y + s.y * this.e.ky : g + (s.y || 0);
       return { pos, yaw: (s.ry || 0) + this.e.rot, visible: !!s.visible, pose: s.pose || 'stand', occ: old[i]?.occ || null };
     });
     // reloge les occupants si l'indexation a changé

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  SLOPES, FUN, DIFF, GAPS_X, STREET_Z, SNOW_Z, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_ARRIVE, T_END, BUS_STOP, ALLEYS, BUILDINGS, lv, gx,
+  SLOPES, FUN, DIFF, GAPS_X, STREET_Z, SNOW_Z, T_OPEN, T_CLOSE, T_LAST_ARRIVAL, T_ARRIVE, T_END, BUS_STOP, ALLEYS, BUILDINGS, ECON, lv, gx,
 } from '../config.js';
 import { heightAt } from '../world/terrain.js';
 import { talent } from '../meta.js';
@@ -33,7 +33,7 @@ class Visitor {
     this.hasTicket = false;
     this.needsGear = opts.needsGear;
     this.hasGear = !opts.needsGear;
-    this.maxRatio = rand(1.08, 1.75);
+    this.maxRatio = rand(1.08, 1.75) + (ECON.crowd - 1) * 0.25; // les clients fortunés regardent moins les prix
     this.lodger = opts.lodger;
     this.lesson = false;
     this.plan = [];

@@ -22,6 +22,7 @@ const KEYS = [
   hemiSky: new THREE.Color(k.hemiSky), hemiGround: new THREE.Color(k.hemiGround), fog: new THREE.Color(k.fog),
 }));
 
+const SPACE_TOP = new THREE.Color('#03040c'), SPACE_HOR = new THREE.Color('#171d38');
 const GREY_TOP = new THREE.Color('#8e9bb0');
 const GREY_HOR = new THREE.Color('#c4ccd8');
 
@@ -160,6 +161,8 @@ export class Sky {
       u.uTop.value.lerp(this.tint, THEME.skyK * 0.8);
       u.uHor.value.lerp(this.tint, THEME.skyK * 0.6);
     }
+    // ciel noir étoilé, même en plein jour
+    if (THEME.space) { u.uTop.value.lerp(SPACE_TOP, THEME.space); u.uHor.value.lerp(SPACE_HOR, THEME.space); }
     const dayF = smoothstep(6.2, 8, hour) * (1 - smoothstep(17.8, 19.6, hour));
     const grey = Math.max(W.cloud * 0.75, W.fog * 0.9) * (0.25 + dayF * 0.75);
     u.uTop.value.lerp(GREY_TOP, grey * 0.8 * (0.3 + 0.7 * dayF));
@@ -173,7 +176,7 @@ export class Sky {
     u.uSunColor.value.copy(a.sun).lerp(b.sun, t);
     u.uSunVis.value = smoothstep(-0.08, 0.05, elev) * (1 - W.cloud * 0.85);
     this.night = 1 - smoothstep(5.8, 7.4, hour) * (1 - smoothstep(18.2, 19.8, hour));
-    u.uStars.value = this.night * (1 - W.cloud * 0.9);
+    u.uStars.value = Math.max(this.night * (1 - W.cloud * 0.9), THEME.space ? 0.9 : 0);
     u.uTime.value = time;
     u.uAurora.value = THEME.aurora * this.night * (1 - W.cloud * 0.6);
 
@@ -194,6 +197,7 @@ export class Sky {
     const fog = this.scene.fog;
     fog.color.copy(a.fog).lerp(b.fog, t);
     if (THEME.skyK) fog.color.lerp(this.tint, THEME.skyK * 0.4);
+    if (THEME.space) fog.color.lerp(SPACE_HOR, THEME.space);
     fog.color.lerp(GREY_HOR, grey * 0.7);
     // la brume commence derrière le point regardé, quel que soit le zoom
     const D = Math.max(60, dist);

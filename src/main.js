@@ -6,6 +6,8 @@ import { World } from './world/world.js';
 import { Game } from './game.js';
 import { META_KEY, loadMeta, meta, saveKey } from './meta.js';
 import { applyStation } from './stations.js';
+import { note } from './journal.js';
+import { worldArt, worldSky } from './ui/worldart.js';
 import { ECON } from './config.js';
 import { BATCHED } from './world/batch.js';
 import { Hazards } from './hazards.js';
@@ -172,26 +174,36 @@ function start() {
   let slowRuns = 0;
   let shadowTick = 0;
   let lastFps = 0;
+  // une erreur dans un morceau du jeu ne doit jamais figer les autres (three arrête sa boucle à la première exception)
+  const seen = {};
+  const safe = (f) => {
+    try { return f(); } catch (e) {
+      const k = e?.message || String(e), t = performance.now();
+      if (t - (seen[k] ?? -1e5) < 8000) return undefined;
+      seen[k] = t;
+      if (window.reportError) window.reportError(e); else note('Erreur : ' + k, e);
+    }
+    return undefined;
+  };
   function frame(now) {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
-    game.update(dt);
+    safe(() => game.update(dt));
     const tool = draw.active ? draw : place.active ? place : axe.active ? axe : null;
-    const pan = ski.active ? null : edge.update(dt, tool, tool?.finger || null);
+    const pan = ski.active ? null : safe(() => edge.update(dt, tool, tool?.finger || null));
     rig.update(dt);
-    if (pan) tool?.onPan?.(pan);
-    ski.update(dt, now / 1000);
-    extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active);
-    place.update();
-    axe.update();
-    hazards.update(dt);
-    draw.update(dt, now / 1000);
-    hoverTick(dt);
-    world.update(dt * game.state.speed, dt, {
+    safe(() => { if (pan) tool?.onPan?.(pan); });
+    safe(() => ski.update(dt, now / 1000));
+    safe(() => extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active));
+    safe(() => { place.update(); axe.update(); });
+    safe(() => hazards.update(dt));
+    safe(() => draw.update(dt, now / 1000));
+    safe(() => hoverTick(dt));
+    safe(() => world.update(dt * game.state.speed, dt, {
       hour: game.hour, weather: game.state.weather, cam: camera.position, focus: rig.target, dist: ski.active ? 100 : rig.distance, visitors: game.sim.count, clear: draw.active || place.active || axe.active || !!hud.mode || !!world.growing,
-    });
-    game.sim.render();
-    hud.update(dt);
+    }));
+    safe(() => game.sim.render());
+    safe(() => hud.update(dt));
     // secousse de caméra
     let sx = 0, sy = 0;
     if (rig.shake > 0.01) {
@@ -276,6 +288,9 @@ setTimeout(async () => {
   if (import.meta.env.DEV) meta.current = new URLSearchParams(location.search).get('station') || meta.current;
   applyStation(meta.current);
   if (ECON.id !== 'valneige') {
+    const L = document.getElementById('loading');
+    L.style.background = worldSky(ECON.id);
+    L.insertAdjacentHTML('afterbegin', worldArt(ECON.id));
     document.querySelector('.loading-title').textContent = ECON.name;
     document.querySelector('.loading-sub').textContent = 'Direction la montagne…';
   }

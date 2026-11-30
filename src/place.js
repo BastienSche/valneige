@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
+import { ECON, BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
 import { GroundPath, ribbonGeometry } from './world/paths.js';
 import { ROAD_W } from './world/ways.js';
@@ -89,7 +89,7 @@ export class PlaceTool {
     this.rig.follow = null;
     if (e?.group) { e.group.visible = false; this.g.world.batch.touch(); }
     this.g.world.ways.map(this.g, id);
-    this.door = buildModel(type, id ? Math.min(5, this.g.state.plots[id]) : 1, 0).door;
+    this.door = buildModel(type, id ? Math.min(5, this.g.state.plots[id]) : 1, 0).door.map((v) => v * (BUILDINGS[type].scale || 1));
     if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
     this._scene();
     this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), window.innerHeight > window.innerWidth ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
@@ -188,7 +188,9 @@ export class PlaceTool {
     const m = buildModel(this.type, lvl, 0);
     m.group.traverse((o) => { if (o.isMesh) { o.material = HOLO; o.castShadow = o.receiveShadow = false; o.renderOrder = 16; } });
     this.ghost = m.group;
-    this.door = m.door;
+    const gk = BUILDINGS[this.type].scale || 1;
+    m.group.scale.set(gk, gk * ECON.grand, gk);
+    this.door = m.door.map((v) => v * gk);
     this.group.add(this.ghost);
     // flèche vers l'entrée
     this.arrow = add(new THREE.ConeGeometry(1.3, 3, 3).rotateX(Math.PI / 2), '#ffffff', 0.9, 0, 17);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SLOPES, DIFF } from './config.js';
+import { THEME, SLOPES, DIFF } from './config.js';
 import { Builder } from './world/builder.js';
 import { MAT, makeSign } from './world/materials.js';
 import { heightAt } from './world/terrain.js';
@@ -440,7 +440,7 @@ export class SkiRun {
     // saut
     if (this.air) {
       this.airT += dt;
-      this.vy -= 13.5 * dt;
+      this.vy -= 13.5 * (THEME.gravity || 1) * dt;
       this.y += this.vy * dt;
       if (this.y <= 0) this._land();
     } else this.y = 0;

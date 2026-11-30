@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SLOPES, DIFF, slopeQ } from '../config.js';
+import { THEME, SLOPES, DIFF, slopeQ } from '../config.js';
 import { GroundPath, ribbonGeometry } from './paths.js';
 import { heightAt } from './terrain.js';
 import { Builder } from './builder.js';
@@ -154,7 +154,7 @@ export class Slope {
   _makeRibbon() {
     const g = ribbonGeometry(this.path, this.def.width, { across: 6, yOff: 0.26, vScale: 0.1 });
     const mat = new THREE.MeshStandardMaterial({
-      map: corduroyTexture(this.diff.color), color: '#f7fbff', roughness: 0.85,
+      map: corduroyTexture(this.diff.color), color: THEME.run || '#f7fbff', roughness: 0.85,
       polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -14,
     });
     const mesh = new THREE.Mesh(g, mat);

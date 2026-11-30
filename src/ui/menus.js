@@ -1,18 +1,22 @@
 // Menus complémentaires du HUD : fiches détaillées, options, carte du monde, talents, publicité, défis, terrain et décor.
 import * as THREE from 'three';
-import { SLOPES, LIFTS, MASSIFS, BUILDINGS, PLOTS, CATS, DIFF, ECON, THEME, gx, lv, diffOf, xpFor } from '../config.js';
-import { STATIONS, ORDER } from '../stations.js';
+import { SLOPES, LIFTS, MASSIFS, BUILDINGS, PLOTS, CATS, DIFF, ECON, THEME, TERRAIN, gx, lv, diffOf, xpFor } from '../config.js';
+import { signatureOf, STATIONS, ORDER } from '../stations.js';
+import { worldArt, worldSky } from './worldart.js';
 import { meta, saveMeta, TALENTS, BRANCHES, talent, talentCost, talentOpen, talentNeed, buyTalent } from '../meta.js';
+import { COMBOS } from '../advisor.js';
 import { CAMPAIGNS, questDef } from '../progress.js';
 import { heightAt, slopeAt, normalAt } from '../world/terrain.js';
 import { fmtMoney, fmtShort, clamp } from '../util.js';
 import { sfx } from '../audio.js';
 import { readJournal } from '../journal.js';
+import { tricheMondesOn } from '../triche.js'; // triche
 import { native, expo, standalone, reload, hostTransfer, transferSeen } from '../native.js';
 import { estimate, gainText, gained, gainedAll } from '../skills.js';
 import { backups, exportCode, readCode, applyImport, restoreBackup } from '../saves.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const el = (cls, html = '', tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 const CLOSE = '<button class="close" aria-label="Fermer">✕</button>';
 const kv = (a, b, cls = '') => `<div class="kv"><span>${a}</span><b class="num ${cls}">${esc(b)}</b></div>`;
 const stars = (n) => `<span class="stars" role="img" aria-label="${n} étoiles sur 5">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`;
@@ -26,6 +30,19 @@ const DECOR = {
   balloon: ['🎈', 'La montgolfière', 'Elle survole la station par beau temps. Une belle publicité !'],
   groomer: ['🚜', 'La dameuse', 'Toute la nuit, elle prépare des pistes parfaites.'],
   hub: ['⛺', 'Le plateau d’altitude', 'Skieurs, remontées et refuge se retrouvent ici.'],
+};
+
+/** ce qui change dans un monde */
+const worldRows = (st) => kv('🏷️ Prix', fmtMoney(st.cost)) + kv('💶 Clients', `×${st.mult} plus riches`) + kv('👥 Affluence', `×${String(st.crowd).replace('.', ',')}`) + kv('🏗️ Travaux', `×${Math.round(st.mult * st.hard)}`) + kv('⛰️ Relief', `+${Math.round((st.tall - 1) * 100)} %`) + kv('🏠 Bâtisses', `+${Math.round((st.grand - 1) * 100)} %`) + kv('🧐 Exigence', '⭐'.repeat(Math.max(1, Math.round(st.demand / 2)))) + kv('⚠️ Danger', '☠️'.repeat(Math.round(st.danger)));
+
+const INTRO = {
+  combe: [['🍄 Champignons lumineux', 'La nuit'], ['🐺 Meutes de loups', 'Ferment une piste'], ['🏔️ Avalanches', 'Plus fréquentes']],
+  dunes: [['🐪 Caravanes', 'Clients et pièces'], ['🌪️ Tempêtes de sable', 'Au lieu de la neige']],
+  nordlys: [['🐋 Baleines au large', 'Clients ravis'], ['🌌 Aurores boréales', 'Chaque nuit']],
+  sucre: [['🍬 Pluies de bonbons', 'Des pièces en plus'], ['🍫 Rivière de chocolat', 'Au sud']],
+  brasier: [['🌋 Éruptions', 'Ferment les sommets'], ['🔥 Pluies de cendres', 'Au lieu de la neige']],
+  titan: [['🙏 Bénédictions', 'La note monte'], ['⛰️ Le plus haut relief', 'Pistes immenses']],
+  lune: [['🪂 Faible pesanteur', 'Sauts sans fin'], ['☄️ Météores', 'Ferment des pistes']],
 };
 
 const METHODS = {
@@ -416,49 +433,88 @@ const METHODS = {
   },
 
   // ────────── carte du monde ──────────
-  openMap() {
+  openMap(tab) {
     this._nav('map', () => this.openMap());
     const G = this.g;
     G.starCount();
-    const areas = [['', '🏠', 'Village'], ...Object.keys(G.world.massifs).map((id) => [id, MASSIFS[id].icon, MASSIFS[id].name])];
-    const list = G.starList();
+    const spots = { neige: ['🎿', 'Front de neige', 8, 30, 22, 120], sommet: ['🏔️', 'Le sommet', TERRAIN.peaks[0][0], 0, TERRAIN.peaks[0][1], 190], ...(THEME.world ? { merveille: ['🗿', 'Les merveilles', -186, 0, 150, 190] } : {}) };
+    const areas = [['', '🏠', 'Village'], ...Object.entries(spots).map(([k, v]) => [k, v[0], v[1]]), ...Object.keys(G.world.massifs).map((id) => [id, MASSIFS[id].icon, MASSIFS[id].name])];
+    const list = G.starList(), got = list.filter((x) => x[1]).length;
+    if (tab != null) (this._tabOf ||= {}).map = tab;
     this._open(`<header><span class="ico">🗺️</span><h2>Carte du monde</h2>${CLOSE}</header><div class="body">
-      <div class="sec">Voir dans ${esc(ECON.name)}</div><div class="areas">${areas.map(([id, ic, n]) => `<button data-go="${id}">${ic}<small>${esc(n)}</small></button>`).join('')}</div>
-      <div class="sec">Étoiles de ${esc(ECON.name)} ${stars(list.filter((x) => x[1]).length)}</div>
-      <div class="box">${list.map(([t, ok]) => `<div class="kv"><span>${ok ? '⭐' : '▫️'} ${t}</span><b class="${ok ? 'good' : ''}">${ok ? 'Fait' : ''}</b></div>`).join('')}</div>
-      <div class="sec">Stations</div><div id="wm"></div>
-      ${meta.owned.length > 1 ? `<p class="desc">Tes autres stations te rapportent ${fmtMoney(G.passive() * 60)} par minute ici.</p>` : '<p class="desc">Obtiens 3 étoiles pour ouvrir la station suivante. Tes anciennes stations continueront de te rapporter de l’argent.</p>'}</div>`, 'map');
+      <section data-tab="🌍 Mondes" data-nofit><div class="worlds"></div><div class="wnav"><button class="wprev" aria-label="Monde précédent">‹</button><div class="wdots"></div><button class="wnext" aria-label="Monde suivant">›</button></div>
+      <p class="desc wfoot">💼 Argent commun à tous les mondes.${meta.owned.length > 1 ? ` Tes autres stations te rapportent ${fmtMoney(G.passive() * 60)} par minute.` : ''}</p></section>
+      <section data-tab="⭐ Étoiles"><div class="box">${list.map(([t, ok]) => `<div class="kv"><span>${ok ? '⭐' : '▫️'} ${t}</span><b class="${ok ? 'good' : ''}">${ok ? 'Fait' : ''}</b></div>`).join('')}</div>
+      <p class="desc">${got >= 3 ? 'Bravo, le monde suivant est ouvert ! Vise les 5 étoiles.' : `Encore ${3 - got} étoile${got < 2 ? 's' : ''} pour ouvrir le monde suivant. Tes anciennes stations continueront de te rapporter.`}</p></section>
+      <section data-tab="📍 ${esc(ECON.name)}"><div class="areas wrap">${areas.map(([id, ic, n]) => `<button data-go="${id}">${ic}<small>${esc(n)}</small></button>`).join('')}</div></section></div>`, 'map');
     this.rig.shiftTo = 0;
     this.sheet.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
       sfx('click');
       this.closeSheet();
-      const M = MASSIFS[b.dataset.go];
-      if (!M) { this.rig.home(); return; }
-      const [x, y, z, d] = M.view;
-      this.rig.flyTo(new THREE.Vector3(x, y * 0.8, z), d * (this.h > this.w ? 1.1 : 0.9), { az: 0.1, polar: 1.02, time: 1.6 });
+      const M = MASSIFS[b.dataset.go], P = spots[b.dataset.go];
+      if (!M && !P) { this.rig.home(); return; }
+      const [x, y, z, d] = M ? M.view : [P[2], heightAt(P[2], P[4]), P[4], P[5]];
+      this.rig.flyTo(new THREE.Vector3(x, y * 0.8, z), d * (this.h > this.w ? 1.1 : 0.9), { az: b.dataset.go === 'merveille' ? 0.9 : 0.1, polar: 1.02, time: 1.6 });
     }));
-    const box = this.sheet.querySelector('#wm');
+    this._worlds();
+  },
+
+  /** carrousel des mondes */
+  _worlds() {
+    const G = this.g, $ = (c) => this.sheet.querySelector(c), box = $('.worlds'), dots = $('.wdots'), prevB = $('.wprev'), nextB = $('.wnext'), test = tricheMondesOn(); // triche
+    let start = 0;
     ORDER.forEach((id, k) => {
-      const st = STATIONS[id], own = meta.owned.includes(id), here = id === ECON.id;
-      const prev = ORDER[k - 1];
-      const ps = prev ? meta.stats[prev]?.stars || 0 : 5;
-      const open = own || (meta.owned.includes(prev) && ps >= 3);
-      const n = meta.stats[id]?.stars || 0;
-      const e = document.createElement('button');
-      e.className = 'card station' + (here ? ' own' : open ? '' : ' locked');
-      e.style.setProperty('--c', st.color);
-      const right = here ? '<span class="price done">Tu es ici</span>' : own ? '<span class="price">✈️ Y aller</span>' : open ? `<span class="price num ${G.state.money >= st.cost ? '' : 'no'}">${fmtMoney(st.cost)}</span>` : '<span class="price no">🔒</span>';
-      const info = own ? `${stars(n)}${meta.stats[id]?.level ? ` · niv. ${meta.stats[id].level}` : ''}` : open ? esc(st.desc) : `3 étoiles à ${esc(STATIONS[prev].name)}`;
-      e.innerHTML = `<span class="ico">${st.icon}</span><span class="txt"><b>${esc(st.name)}</b><p>${own || open ? esc(st.stars) + ' · ' : ''}${'☠️'.repeat(Math.round(st.danger))} </p><p>${info}</p></span>${right}`;
-      e.addEventListener('click', () => { sfx('click'); if (here) return; if (own) this.travel(id); else if (open) this.askStation(id); else this.toast(`Obtiens 3 étoiles à ${STATIONS[prev].name}`, '🔒', 'bad'); });
+      const st = STATIONS[id], mine = meta.owned.includes(id), own = mine || test, here = id === ECON.id;
+      const prev = ORDER[k - 1], ps = prev ? meta.stats[prev]?.stars || 0 : 5;
+      const open = own || (meta.owned.includes(prev) && ps >= 3), n = meta.stats[id]?.stars || 0, rich = G.state.money >= st.cost;
+      if (here) start = k;
+      const e = el('wcard' + (here ? ' here' : '') + (open ? '' : ' locked'), '', 'article');
+      const go = here ? '<button class="big grey" disabled>Tu es ici</button>'
+        : own ? `<button class="big ok">✈️ Y aller</button>`
+          : open ? `<button class="big ok num ${rich ? '' : 'no'}">${fmtMoney(st.cost)}</button>`
+            : `<button class="big grey lock">🔒 ${Math.min(3, ps)}/3 ⭐ à ${esc(STATIONS[prev].name)}</button>`;
+      const sig = signatureOf(id);
+      e.innerHTML = `<div class="wart">${worldArt(id)}<b class="wname">${esc(st.name)}</b>${st.danger >= 1.5 ? `<span class="wdanger">${'☠️'.repeat(Math.round(st.danger))}</span>` : ''}${here ? '<i class="wbadge">📍</i>' : open ? '' : '<i class="wbadge">🔒</i>'}</div>
+        <div class="winfo"><p class="wtag">${esc(st.stars)}</p>${mine ? `<p class="wstars">${stars(n)}${meta.stats[id]?.level ? `<span>niv. ${meta.stats[id].level}</span>` : ''}</p>` : `<p class="wdesc">${esc(st.desc)}</p>`}
+        <div class="wchips num"><span>💶 ×${st.mult}<small>clients</small></span><span>👥 ×${String(st.crowd).replace('.', ',')}<small>affluence</small></span><span>🏗️ ×${Math.round(st.mult * st.hard)}<small>travaux</small></span></div>
+        ${sig.length ? `<p class="wsig">${sig.map((b) => `${b.icon} ${esc(b.name)}`).join(' · ')}</p>` : '<p class="wsig">Là où tout commence</p>'}${go}</div>`;
+      e.querySelector('button').addEventListener('click', () => { if (here) return; sfx('click'); if (own) this.travel(id); else if (open) this.askStation(id); else this.toast(`Obtiens 3 étoiles à ${STATIONS[prev].name}`, '🔒', 'bad'); });
       box.append(e);
+      const d = el('', '', 'button');
+      d.setAttribute('aria-label', st.name);
+      d.style.setProperty('--c', st.color);
+      d.addEventListener('click', () => { sfx('click'); to(k); });
+      dots.append(d);
     });
+    const pos = (k) => { const c = box.children[k]; return c.offsetLeft - (box.clientWidth - c.offsetWidth) / 2; };
+    const at = () => { let m = 0; for (let k = 1; k < ORDER.length; k++) if (Math.abs(pos(k) - box.scrollLeft) < Math.abs(pos(m) - box.scrollLeft)) m = k; return m; };
+    const to = (k, quick) => box.scrollTo({ left: pos(clamp(k, 0, ORDER.length - 1)), behavior: quick ? 'instant' : 'smooth' });
+    const mark = () => { const k = at(); [...dots.children].forEach((d, n) => d.classList.toggle('on', n === k)); prevB.disabled = k <= 0; nextB.disabled = k >= ORDER.length - 1; };
+    prevB.addEventListener('click', () => { sfx('click'); to(at() - 1); });
+    nextB.addEventListener('click', () => { sfx('click'); to(at() + 1); });
+    box.addEventListener('scroll', mark, { passive: true });
+    box.addEventListener('wheel', (ev) => { if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) { ev.preventDefault(); if (!box._w) { box._w = 1; to(at() + Math.sign(ev.deltaY)); setTimeout(() => { box._w = 0; }, 380); } } }, { passive: false });
+    // s'ouvre sur la station où l'on est, ou sur la suivante si elle vient de s'ouvrir
+    const nx = ORDER[start + 1];
+    const first = nx && !meta.owned.includes(nx) && (meta.stats[ECON.id]?.stars || 0) >= 3 ? start + 1 : start;
+    to(first, true);
+    mark();
+    requestAnimationFrame(() => { if (box.isConnected) { to(first, true); mark(); } });
+  },
+
+  /** première arrivée dans un monde : ce qui change ici */
+  worldIntro() {
+    const st = STATIONS[ECON.id], mix = COMBOS.find((c) => c.id === 'monde');
+    this._modal(`<div class="wart hero">${worldArt(ECON.id)}<b class="wname">${esc(st.name)}</b></div><p class="sub">${esc(st.desc)}</p>
+      <div class="box">${(INTRO[ECON.id] || []).map(([a, b]) => kv(a, b)).join('')}${signatureOf(ECON.id).map((b) => kv(`${b.icon} ${esc(b.name)}`, `Unique · niv. ${b.unlock}`)).join('')}${mix ? kv(`${mix.icon} ${esc(mix.name)}`, 'Nouvelle synergie') : ''}${kv('💼 Argent commun', fmtMoney(this.g.state.money))}</div>
+      <button class="big ok">C’est parti</button>`);
+    this.modal.querySelector('.ok').addEventListener('click', () => this.modal.classList.remove('open'));
   },
 
   askStation(id) {
-    const st = STATIONS[id], G = this.g;
+    const st = STATIONS[id], G = this.g, sig = signatureOf(id);
     const ok = G.state.money >= st.cost;
-    this._modal(`<h2>${st.icon} ${esc(st.name)}</h2><p class="sub">${esc(st.desc)}</p><div class="box">${kv('Prix', fmtMoney(st.cost))}${kv('Danger', '☠️'.repeat(Math.round(st.danger)))}${kv('Montants du jeu', `×${st.mult.toLocaleString('fr-FR')}`)}${kv('Montagnes', `+${Math.round((st.tall - 1) * 100)} % de hauteur`)}</div><p class="desc">${esc(ECON.name)} reste à toi et te rapporte de l’argent. Tu pourras revenir quand tu veux.</p><button class="big ok num ${ok ? '' : 'no'}">${ok ? 'Acheter et partir' : `Il manque ${fmtMoney(st.cost - G.state.money)}`}</button><button class="big alt ok2">Plus tard</button>`);
+    this._modal(`<div class="wart hero">${worldArt(id)}<b class="wname">${esc(st.name)}</b></div><p class="sub">${esc(st.desc)}</p><div class="box cells">${worldRows(st)}</div><p class="desc">💼 Ton argent te suit partout. ${esc(ECON.name)} reste à toi et continue de te rapporter.${sig.length ? ` Bâtiments uniques : ${sig.map((b) => `${b.icon} ${esc(b.name)}`).join(', ')}.` : ''}</p><button class="big ok num ${ok ? '' : 'no'}">${ok ? `Acheter · ${fmtMoney(st.cost)}` : `Il manque ${fmtMoney(st.cost - G.state.money)}`}</button><button class="big alt ok2">Plus tard</button>`);
     this.modal.querySelector('.ok2').addEventListener('click', () => this.modal.classList.remove('open'));
     if (ok) this.modal.querySelector('.ok').addEventListener('click', () => {
       G.state.money -= st.cost;
@@ -470,6 +526,8 @@ const METHODS = {
   },
 
   travel(id) {
+    if (this._trip) return;
+    this._trip = true;
     const st = STATIONS[id];
     sfx('level');
     this.g.save();
@@ -478,9 +536,10 @@ const METHODS = {
     this.g.noSave = true;
     const o = document.createElement('div');
     o.className = 'travel';
-    o.innerHTML = `<div><i>✈️</i><h1>${esc(st.name)}</h1><p>${esc(st.stars)}</p></div>`;
+    o.style.background = worldSky(id);
+    o.innerHTML = `${worldArt(id)}<div><i>✈️</i><h1>${esc(st.name)}</h1><p>${esc(st.stars)}</p></div>`;
     document.getElementById('app').append(o);
-    setTimeout(() => reload(), 1300);
+    setTimeout(() => reload(), 1500);
   },
 };
 

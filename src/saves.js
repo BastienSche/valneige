@@ -111,7 +111,7 @@ export function applyImport(game, d) {
   game.noSave = true;
   const now = Date.now();
   for (const id in d.s) storeSave(saveKey(id), JSON.stringify({ ...d.s[id], savedAt: now, sid: '' }));
-  Object.assign(meta, d.m);
+  Object.assign(meta, { wallet: null, eco: 0, triche: undefined, tricheNiv: undefined }, d.m);
   storeSave(META_KEY, JSON.stringify(meta));
   reload(true);
 }
@@ -119,6 +119,14 @@ export function applyImport(game, d) {
 export function restoreBackup(game, b) {
   game.backupNow('avant restauration');
   game.noSave = true;
-  storeSave(game.key, JSON.stringify({ ...JSON.parse(b.json), savedAt: Date.now(), sid: '' }));
+  const old = JSON.parse(b.json);
+  storeSave(game.key, JSON.stringify({ ...old, savedAt: Date.now(), sid: '' }));
+  // l'argent de la copie redevient l'argent commun
+  const vrai = meta.triche ? meta.triche.avant : meta.wallet; // triche
+  Object.assign(meta, { wallet: null, triche: undefined });
+  if (old.money > 4e15) meta.wallet = vrai; // copie faite pendant l'argent illimité (triche)
+  else if (old.eco === 2) meta.wallet = old.money;
+  else meta.eco = 0;
+  storeSave(META_KEY, JSON.stringify(meta));
   reload();
 }

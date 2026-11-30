@@ -41,12 +41,12 @@ export function fmtMoney(n) {
   const neg = n < 0;
   const a = Math.abs(n);
   let s;
-  const sig = (x) => (x >= 100 ? Math.round(x).toString() : x >= 10 ? x.toFixed(1) : x.toFixed(2)).replace('.', ',');
+  const sig = (x) => String(x >= 100 ? Math.round(x) : +x.toFixed(x >= 10 ? 1 : 2)).replace('.', ',');
   if (a >= 1e15) s = sig(a / 1e15) + ' P€';
   else if (a >= 1e12) s = sig(a / 1e12) + ' T€';
   else if (a >= 1e9) s = sig(a / 1e9) + ' Md€';
   else if (a >= 1e6) s = sig(a / 1e6) + ' M€';
-  else if (a >= 1e5) s = (a / 1e3).toFixed(1).replace('.', ',') + ' k€';
+  else if (a >= 1e5) s = (a / 1e3).toFixed(1).replace('.0', '').replace('.', ',') + ' k€';
   else s = Math.round(a).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' €';
   return (neg ? '-' : '') + s;
 }

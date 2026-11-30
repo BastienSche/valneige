@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ColorBuilder } from './builder.js';
+import { treeGeometry } from './scenery.js';
+import { onFlat } from './landmarks.js';
 import { heightAt, normalAt, HALF } from './terrain.js';
 import { Noise } from '../noise.js';
 import { THEME, TERRAIN } from '../config.js';
@@ -9,43 +11,14 @@ import { mobile } from '../native.js';
 
 const LIGHT = mobile;
 
-function pineGeometry(variant) {
-  const cb = new ColorBuilder();
-  const green = variant ? THEME.pines[2] : THEME.pines[0];
-  const green2 = variant ? THEME.pines[3] : THEME.pines[1];
-  cb.cyl(0.18, 0.26, 1.4, 5, '#5a3a22', 0, 0.7, 0);
-  const layers = variant && !LIGHT ? 4 : 3;
-  const seg = LIGHT ? 5 : 7;
-  for (let i = 0; i < layers; i++) {
-    const r = (variant ? 1.9 : 2.3) * (1 - i * 0.22);
-    const h = (variant ? 2.4 : 2.7) * (1 - i * 0.1);
-    const y = 1.0 + i * (variant ? 1.45 : 1.6);
-    cb.add(new THREE.ConeGeometry(r, h, seg, 1, LIGHT), i % 2 ? green2 : green, { x: 0, y: y + h / 2, z: 0, ry: i * 0.6 });
-    // neige sur les branches
-    cb.add(new THREE.ConeGeometry(r * 0.72, h * 0.42, seg, 1, true), '#f2f6fb', { x: 0, y: y + h * 0.8, z: 0, ry: i * 0.6 + 0.3 });
-  }
-  return cb.build();
-}
-
-/** arbre vu de loin : une vingtaine de triangles */
-function farPine(variant) {
-  const cb = new ColorBuilder();
-  const g1 = variant ? THEME.pines[2] : THEME.pines[0], g2 = variant ? THEME.pines[3] : THEME.pines[1];
-  const r = variant ? 1.9 : 2.3, H = variant ? 6.2 : 5.9;
-  cb.add(new THREE.ConeGeometry(r, H * 0.62, 5, 1, true), g1, { y: 1 + H * 0.31 });
-  cb.add(new THREE.ConeGeometry(r * 0.68, H * 0.5, 5, 1, true), g2, { y: 1 + H * 0.66, ry: 0.5 });
-  cb.add(new THREE.ConeGeometry(r * 0.46, H * 0.24, 4, 1, true), '#f2f6fb', { y: 1 + H * 0.84 });
-  return cb.build();
-}
-
 function rockGeometry() {
   const g = new THREE.DodecahedronGeometry(1, 0);
   const p = g.attributes.position;
   const rnd = mulberry32(9);
   for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.8 + rnd() * 0.5), p.getY(i) * (0.6 + rnd() * 0.4), p.getZ(i) * (0.8 + rnd() * 0.5));
   const cb = new ColorBuilder();
-  cb.add(g, '#6a6461');
-  cb.add(new THREE.DodecahedronGeometry(0.7, 0), '#f2f6fb', { y: 0.45, sy: 0.35 });
+  cb.add(g, THEME.rocks[1]);
+  cb.add(new THREE.DodecahedronGeometry(0.7, 0), THEME.tip || '#f2f6fb', { y: 0.45, sy: 0.35 });
   return cb.build();
 }
 
@@ -73,7 +46,7 @@ export class Nature {
       if (h > 125 * TERRAIN.rise / 95) continue;
       const n = normalAt(x, z);
       if (n.y < 0.8) continue;
-      if (exclusion(x, z)) continue;
+      if (exclusion(x, z) || onFlat(THEME.world, x, z)) continue;
       const dens = noise.fbm(x * 0.012, z * 0.012, 3) * 0.5 + 0.5;
       const alt = 1 - smoothstep(70 * TERRAIN.rise / 95, 125 * TERRAIN.rise / 95, h);
       const nearVillage = (z > 40 && z < 150 && Math.abs(x - 10) < 175) ? 0.55 : 1;
@@ -84,11 +57,11 @@ export class Nature {
       if (items.length > 6200) break;
     }
     this.trees = [];
-    const geos = [pineGeometry(0), pineGeometry(1)];
+    const geos = [treeGeometry(0, LIGHT), treeGeometry(1, LIGHT)];
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
     this.mat = mat;
     this.geos = geos;
-    this.far = [farPine(0), farPine(1)];
+    this.far = [treeGeometry(0, true, true), treeGeometry(1, true, true)];
     this.meshes = [];
     this._addTrees(items, true);
 
@@ -100,7 +73,7 @@ export class Nature {
       const n = normalAt(x, z);
       const steep = n.y < 0.78;
       if (!steep && rnd() > 0.04) continue;
-      if (exclusion(x, z)) continue;
+      if (exclusion(x, z) || onFlat(THEME.world, x, z)) continue;
       let blocked = false;
       for (const c of corridors) if (c.test(x, z)) { blocked = true; break; }
       if (blocked) continue;
@@ -403,7 +376,7 @@ export class Nature {
       for (let k = 0; k < np.count; k += 3) {
         // couleur par face : neige en haut, roche bleutée en bas
         const my = (np.getY(k) + np.getY(k + 1) + np.getY(k + 2)) / 3 / h + 0.5;
-        const c = new THREE.Color(my > 0.52 + (rnd() - 0.5) * 0.15 ? '#eef3fa' : my > 0.3 ? '#b9c6d8' : '#93a3bb');
+        const c = new THREE.Color(my > 0.52 + (rnd() - 0.5) * 0.15 ? THEME.far[0] : my > 0.3 ? THEME.far[1] : THEME.far[2]);
         for (let q = 0; q < 3; q++) {
           col[(k + q) * 3] = c.r;
           col[(k + q) * 3 + 1] = c.g;

@@ -2,7 +2,7 @@
 import { storeSave } from './native.js';
 
 export const META_KEY = 'valneige.meta.v1';
-export const meta = { v: 1, current: 'valneige', owned: ['valneige'], points: 0, talents: {}, stats: {}, savedAt: 0 };
+export const meta = { v: 1, current: 'valneige', owned: ['valneige'], points: 0, talents: {}, stats: {}, wallet: null, eco: 0, savedAt: 0 };
 
 export function loadMeta() {
   try {

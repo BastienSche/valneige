@@ -198,10 +198,10 @@ const METHODS = {
       const need = Math.min(2, st);
       const k = c.parts.reduce((a, p) => a + Math.min(1, p.val(g) / p.need[need]), 0) / c.parts.length;
       return { c, st, k: st >= 3 ? -1 : k };
-    }).sort((a, b) => b.k - a.k || b.st - a.st);
+    }).sort((a, b) => (b.c.id === 'monde') - (a.c.id === 'monde') || b.k - a.k || b.st - a.st);
     for (const { c, st } of order) {
       const e = document.createElement('div');
-      e.className = 'bcard combo' + (st ? ' on' : '') + (st >= 3 ? ' max' : '');
+      e.className = 'bcard combo' + (c.id === 'monde' ? ' sig' : '') + (st ? ' on' : '') + (st >= 3 ? ' max' : '');
       e.dataset.combo = c.id;
       const lvlN = Math.min(2, st);
       const eur = comboGain(g, c);
@@ -349,10 +349,10 @@ const METHODS = {
     const hot = new Set(advise(g).filter((o) => o.act.t === 'place').map((o) => o.act.type));
     for (const cat of cats) {
       // conseillés, puis ce qu'on n'a pas, puis le reste ; ce qui est complet passe en bas
-      const rank = (i) => (!i.reqOk ? 5 : i.full ? 4 : hot.has(i.type) ? 0 : !i.count ? 1 : 2);
+      const rank = (i) => (i.def.own && !i.full ? -1 : !i.reqOk ? 5 : i.full ? 4 : hot.has(i.type) ? 0 : !i.count ? 1 : 2);
       const types = Object.keys(BUILDINGS).filter((t) => BUILDINGS[t].cat === cat).map((t) => g.typeInfo(t)).sort((a, b) => rank(a) - rank(b) || (a.reqOk ? 0 : a.unlock - b.unlock) || a.cost - b.cost);
       // on montre les deux prochains déblocages, les autres restent à découvrir
-      const lock = types.filter((i) => !i.reqOk), hide = new Set(lock.slice(2).map((i) => i.type));
+      const lock = types.filter((i) => !i.reqOk && !i.def.own), hide = new Set(lock.slice(2).map((i) => i.type));
       const have = types.reduce((a, i) => a + i.count, 0);
       body.insertAdjacentHTML('beforeend', `<div class="sec">${CATS[cat]}${have ? `<b class="num">${have}</b>` : ''}</div>`);
       for (const i of types) {
@@ -362,11 +362,11 @@ const METHODS = {
         const d = i.def;
         const c = document.createElement('div');
         c.dataset.type = i.type;
-        c.className = 'bcard' + (i.reqOk ? '' : ' locked') + (i.full ? ' full' : i.count ? ' has' : '') + (hot.has(i.type) ? ' hot' : '');
+        c.className = 'bcard' + (i.reqOk ? '' : ' locked') + (i.full ? ' full' : i.count ? ' has' : '') + (hot.has(i.type) ? ' hot' : '') + (d.own ? ' sig' : '');
         const link = i.reqOk && !i.full ? combosFor(g, i.type)[0] : null;
         const tags = [`💖 +${d.appeal[0]}`, d.capacity && `${d.kind === 'lodging' ? '🛏️' : '🅿️'} ${d.capacity[0]}`, d.slots && `👥 ${d.slots[0]}`, d.price && `💶 ${fmtShort(d.price[0])}`].filter(Boolean);
         c.innerHTML = `<span class="ico">${i.icon}${i.count ? `<em class="num">${i.count}</em>` : ''}</span>
-          <span class="txt"><b>${esc(i.name)}${hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
+          <span class="txt"><b>${esc(i.name)}${d.own ? '<em class="adv uni">✨ Unique</em>' : hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
           ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : `<span class="price no lk">🔒<small>${esc(lockTag(need))}</small></span>`}
           ${i.reqOk ? `<div class="prog num"><i><i style="width:${Math.min(100, (i.count / i.limit.n) * 100)}%"></i></i><b>${i.count} / ${i.limit.n}</b><small>${i.full ? (i.limit.next ? '🔓 +1 avec ' + esc(i.limit.next) : 'Maximum atteint') : i.limit.n < i.limit.max && i.limit.next ? 'jusqu’à ' + i.limit.max : ''}</small></div>` : ''}
           ${ids.length ? this._pills(ids.map((id, k) => { const n = g.info('plot', id), f = g.facilities[id]; return d.kind === 'deco' ? { id, t: `n° ${k + 1}` } : { id, t: lvl(n.level), s: f?.today.revenue ? fmtShort(f.today.revenue) : '', up: n.upCost != null && n.upCost <= S.money }; })) : ''}`;

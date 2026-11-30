@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { THEME } from '../config.js';
 import { rand, clamp, lerp } from '../util.js';
 
 function softCircle() {
@@ -74,12 +75,27 @@ export class FX {
       this.svel[i] = rand(5, 11);
     }
     sg.setAttribute('position', new THREE.BufferAttribute(this.spos, 3));
-    this.snowMat = new THREE.PointsMaterial({ map: tex, color: '#ffffff', size: 1.25, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    this.snowMat = new THREE.PointsMaterial({ map: tex, color: THEME.flake || '#ffffff', size: 1.25, transparent: true, opacity: 0, depthWrite: false, fog: false });
     this.snow = new THREE.Points(sg, this.snowMat);
     this.snow.frustumCulled = false;
     this.snow.visible = false;
     scene.add(this.snow);
     this.snowAmt = 0;
+
+    // poussières du monde : lucioles, braises, pétales…
+    if (THEME.air) {
+      const n = 260, ag = new THREE.BufferGeometry();
+      this.apos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { this.apos[i * 3] = rand(-110, 110); this.apos[i * 3 + 1] = rand(0, 90); this.apos[i * 3 + 2] = rand(-110, 110); }
+      const ac = new Float32Array(n * 3), c = new THREE.Color();
+      for (let i = 0; i < n; i++) { c.set(THEME.air.colors[i % THEME.air.colors.length]); ac.set([c.r, c.g, c.b], i * 3); }
+      ag.setAttribute('position', new THREE.BufferAttribute(this.apos, 3));
+      ag.setAttribute('color', new THREE.BufferAttribute(ac, 3));
+      this.airMat = new THREE.PointsMaterial({ map: tex, vertexColors: true, size: THEME.air.size || 1.2, transparent: true, opacity: 0.9, depthWrite: false, fog: false, ...(THEME.air.glow ? { blending: THREE.AdditiveBlending } : {}) });
+      this.air = new THREE.Points(ag, this.airMat);
+      this.air.frustumCulled = false;
+      scene.add(this.air);
+    }
 
     this.emitters = new Map(); // id -> [{type,x,y,z,...}]
     this._acc = 0;
@@ -201,6 +217,21 @@ export class FX {
     const a = this.points.geometry.attributes;
     a.position.needsUpdate = a.aSize.needsUpdate = a.aColor.needsUpdate = true;
 
+    if (this.air) {
+      const A = THEME.air, t = performance.now() * 0.001, P = this.apos, k = clamp(dist / 170, 0.35, 1.5);
+      this.airMat.opacity = (A.night ? 0.12 + night * 0.88 : 0.85) * (1 - clear * 0.7);
+      for (let i = 0; i < P.length / 3; i++) {
+        P[i * 3] += (Math.sin(t * 0.7 + i) * 1.5 + (A.wind || 0)) * dt;
+        P[i * 3 + 2] += Math.cos(t * 0.5 + i * 1.7) * 1.4 * dt;
+        let y = P[i * 3 + 1] + (A.vy + Math.sin(t + i * 2.1) * 0.8) * dt;
+        if (y < -4) y += 94; else if (y > 90) y -= 94;
+        if (P[i * 3] > 110) P[i * 3] -= 220;
+        P[i * 3 + 1] = y;
+      }
+      this.air.geometry.attributes.position.needsUpdate = true;
+      this.air.scale.setScalar(k);
+      this.air.position.set(focus.x, focus.y - 6, focus.z + dist * 0.25);
+    }
     // neige
     this.snowAmt = lerp(this.snowAmt, weather === 'snow' ? 1 : 0, clamp(dt * 0.6, 0, 1));
     const snow = this.snowAmt * (1 - clear);

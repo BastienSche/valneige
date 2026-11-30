@@ -1,7 +1,7 @@
 // Routes du village : toutes pareilles, droites, et chaque établissement est relié tout seul à la plus proche.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, DISTRICTS, STREET_Z, GAPS_X, SNOW_Z, footBox } from '../config.js';
+import { BUILDINGS, DISTRICTS, STREET_Z, GAPS_X, SNOW_Z, THEME, footBox } from '../config.js';
 import { GroundPath, ribbonGeometry } from './paths.js';
 import { Builder } from './builder.js';
 import { MAT } from './materials.js';
@@ -24,6 +24,9 @@ for (const [k, col, o] of [['edge', '#9c8b70', 2], ['road', '#dccbaa', 5]]) {
   m.polygonOffsetUnits = -o * 2;
   mats[k] = m;
 }
+
+/** couleur des routes du monde */
+export function themeRoads() { if (THEME.road) { mats.road.color.set(THEME.road[0]); mats.edge.color.set(THEME.road[1]); } }
 
 /** points d'une ligne droite par morceaux, virages arrondis */
 function rounded(p, r = 2.4) {

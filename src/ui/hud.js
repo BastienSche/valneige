@@ -3,7 +3,7 @@ import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, S
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
 import { allTiles } from '../clear.js';
-import { tricheOn, tricheToggle, tricheNiveau, niveau } from '../triche.js'; // triche
+import { tricheOn, tricheToggle, tricheNiveau, tricheNivOn, tricheMondes, tricheMondesOn, niveau } from '../triche.js'; // triche
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
@@ -129,8 +129,10 @@ export class HUD {
     const g = this.g, cur = g.lvlAll(), rows = [];
     for (let n = 2; n <= 30; n++) { const L = g.unlocksAt(n); if (L.length) rows.push([n, L]); }
     const next = rows.filter(([n]) => n > cur), done = rows.filter(([n]) => n <= cur);
-    const row = ([n, L]) => `<div class="unlrow${n <= cur ? ' ok' : ''}"><b class="num">${n <= cur ? '✔' : ''} Niv. ${n}</b><div>${L.map(([ic, t]) => `<span>${ic} ${esc(t)}</span>`).join('')}</div></div>`;
-    return `${next.length ? next.map(row).join('') : '<p class="desc center">Tout est débloqué !</p>'}${done.length ? `<div class="sec">Déjà débloqué</div>${done.reverse().map(row).join('')}` : ''}`;
+    const row = ([n, L]) => `<div class="unlrow"><b class="num">Niv. ${n}</b><div>${L.map(([ic, t]) => `<span>${ic} ${esc(t)}</span>`).join('')}</div></div>`;
+    const mini = ([n, L]) => `<span class="unlmini${n <= cur ? ' ok' : ''}"><b class="num">${n <= cur ? '✔' : ''}${n}</b>${L.map(([ic]) => ic).join('')}</span>`;
+    // les trois prochains niveaux en clair, la suite et l'acquis en icônes : tout tient sur un écran
+    return `${next.length ? next.slice(0, 3).map(row).join('') : '<p class="desc center">Tout est débloqué !</p>'}${next.length > 3 ? `<div class="sec">Plus tard</div><div class="unlminis">${next.slice(3).map(mini).join('')}</div>` : ''}${done.length ? `<div class="sec">Déjà débloqué</div><div class="unlminis">${done.map(mini).join('')}</div>` : ''}`;
   }
 
   /** nouveautés débloquées par le niveau, quand le joueur n'est pas occupé */
@@ -652,7 +654,7 @@ export class HUD {
     this.shown = this.shown === undefined ? S.money : this.shown + (S.money - this.shown) * 0.45;
     if (Math.abs(this.shown - S.money) < 2) this.shown = S.money;
     $('h-money').textContent = fmtMoney(this.shown);
-    $('h-ln').textContent = S.tricheNiv ? '∞' : S.level; // triche
+    $('h-ln').textContent = tricheNivOn() ? '∞' : S.level; // triche
     $('h-xp').style.strokeDashoffset = 100 - clamp((S.xp / xpFor(S.level)) * 100, 0, 100);
     $('h-boost').textContent = S.boost > 0 ? `⚡ ×2 · ${Math.ceil(S.boost)} s` : '';
     $('h-money').closest('.chip').classList.toggle('neg', S.money < 0);
@@ -733,6 +735,7 @@ export class HUD {
     this.sheet.innerHTML = html;
     this.sheet.classList.add('open');
     this.sheet.classList.toggle('night', mode === 'talents');
+    this.sheet.classList.toggle('tall', mode === 'map');
     if (this.navStack?.length) {
       const b = el('back', '', 'button');
       b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>';
@@ -757,7 +760,7 @@ export class HUD {
   _tabs() {
     const secs = [...this.sheet.querySelectorAll('.body > section[data-tab]')];
     this.sheet.querySelector('.ptabs')?.remove();
-    if (secs.length < 2) return;
+    if (secs.length < 2) { queueMicrotask(() => this._fitPlain()); return; }
     const key = this.navCur?.key || this.mode, body = this.sheet.querySelector('.body');
     this._tabOf ||= {};
     const bar = el('ptabs');
@@ -785,7 +788,20 @@ export class HUD {
   /** réduit un peu l'onglet s'il dépasse de l'écran */
   _fitTab() {
     const body = this.sheet.querySelector('.body'), s = body?.querySelector('section[data-tab]:not([hidden])');
-    if (s) this._fit(s, body, 0.8);
+    if (s && !('nofit' in s.dataset)) this._fit(s, body, 0.77);
+    this._more();
+  }
+  /** fiche sans onglets qui dépasse à peine : on la réduit d'un bloc (les vraies listes, elles, défilent) */
+  _fitPlain() {
+    const b = this.sheet.querySelector('.body');
+    if (!b || !b.clientHeight) return;
+    const k = b.scrollHeight / b.clientHeight;
+    if (k > 1.004 && k < 1.3 && !b.querySelector('.fitw')) {
+      const w = el('fitw');
+      w.append(...b.childNodes);
+      b.append(w);
+      this._fit(w, b, 0.8);
+    }
     this._more();
   }
   _fit(x, box, min) {
@@ -986,7 +1002,9 @@ export class HUD {
         <div class="box"><div class="kv"><span>Un doigt</span><b>Se déplacer</b></div><div class="kv"><span>Deux doigts</span><b>Zoomer, tourner</b></div><div class="kv"><span>Toucher un skieur</span><b>Le suivre</b></div><div class="kv"><span>Toucher un élément</span><b>Voir et améliorer</b></div><div class="kv"><span>Souris</span><b>Gauche, droite, molette</b></div></div></section><section data-tab="💾 Partie">
         <p class="desc">${expo || native ? 'Ta partie est gardée dans cette application. Pour continuer ailleurs, copie-la ici et colle-la là-bas.' : 'La sauvegarde est rangée par adresse et par navigateur. Pour continuer ailleurs (iPhone, autre port), copie ta partie ici et colle-la là-bas.'}</p>
         ${location.hostname === 'localhost' && !standalone ? '<button class="big orange" id="o-tel">📱 Continuer sur mon iPhone</button>' : ''}<div class="row2"><button class="big alt" id="o-exp">📤 Copier</button><button class="big alt" id="o-imp">📥 Coller</button></div><div class="row2"><button class="big alt" id="o-bak">🕘 Secours</button><button class="big alt" id="o-log">🩺 Journal</button></div>
-        <div class="row2"><button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button></div><button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section>
+        <button class="big warn" id="o-reset">Recommencer cette station</button>${meta.owned.length > 1 || meta.points || Object.keys(meta.talents).length ? '<button class="big warn" id="o-all">Tout recommencer (stations et talents)</button>' : ''}</section><section data-tab="🧪 Test">
+        <p class="desc">Pour essayer le jeu librement. Ta vraie progression est gardée de côté : coupe un bouton pour la retrouver.</p>
+        <button class="big alt" id="o-triche"></button><button class="big alt" id="o-niv"></button><button class="big alt" id="o-mondes"></button></section>
       </div>`, 'settings');
     const q = (id) => this.sheet.querySelector('#' + id);
     const ui = () => {
@@ -994,8 +1012,10 @@ export class HUD {
       q('o-music').textContent = S.settings.music ? '🎵 Musique' : '🚫 Musique';
       q('o-q').textContent = S.settings.quality === 'high' ? '✨ Qualité haute' : '⚡ Qualité basse';
       q('o-ui').textContent = '🔎 Interface ' + ({ 0.85: 'petite', 1: 'normale', 1.15: 'grande' }[S.settings.ui || 1]);
-      q('o-niv').textContent = `🧪 Niveau ∞ : ${S.tricheNiv ? 'activé' : 'coupé'}`; // triche
-      q('o-niv').classList.toggle('orange', !!S.tricheNiv); // triche
+      q('o-niv').textContent = `🧪 Niveau ∞ : ${tricheNivOn() ? 'activé' : 'coupé'}`; // triche
+      q('o-niv').classList.toggle('orange', !!tricheNivOn()); // triche
+      q('o-mondes').textContent = `🧪 Accès à tous les mondes : ${tricheMondesOn() ? 'activé' : 'coupé'}`; // triche
+      q('o-mondes').classList.toggle('orange', tricheMondesOn()); // triche
       q('o-triche').textContent = `🧪 Argent ∞ : ${tricheOn(S) ? 'activé' : 'coupé'}`; // triche
       q('o-triche').classList.toggle('orange', tricheOn(S)); // triche
       if (canVibrate) q('o-v').textContent = S.settings.haptics ? '📳 Vibrations' : '📴 Sans vibration';
@@ -1017,7 +1037,8 @@ export class HUD {
     q('o-imp').addEventListener('click', () => { sfx('click'); this.openImport(); });
     q('o-bak').addEventListener('click', () => { sfx('click'); this.openBackups(); });
     q('o-log').addEventListener('click', () => { sfx('click'); this.openJournal(); });
-    q('o-niv').addEventListener('click', () => { tricheNiveau(this.g); sfx(S.tricheNiv ? 'win' : 'click'); ui(); this._speedUI(); this.toast(S.tricheNiv ? 'Niveau illimité activé' : `Retour au niveau ${S.level}`, '🧪', 'gold'); this._refreshPins(); }); // triche
+    q('o-niv').addEventListener('click', () => { tricheNiveau(this.g); sfx(tricheNivOn() ? 'win' : 'click'); ui(); this._speedUI(); this.toast(tricheNivOn() ? 'Niveau illimité activé' : `Retour au niveau ${S.level}`, '🧪', 'gold'); this._refreshPins(); }); // triche
+    q('o-mondes').addEventListener('click', () => { tricheMondes(); sfx(tricheMondesOn() ? 'win' : 'click'); ui(); this.toast(tricheMondesOn() ? 'Tous les mondes sont ouverts : Carte 🗺️' : 'Mondes normaux', '🧪', 'gold'); }); // triche
     q('o-triche').addEventListener('click', () => { tricheToggle(this.g); this.shown = S.money; sfx(tricheOn(S) ? 'win' : 'click'); ui(); this.toast(tricheOn(S) ? 'Argent illimité activé' : 'Argent normal rendu', '🧪', 'gold'); this._refreshPins(); }); // triche
     let armed = false;
     q('o-reset').addEventListener('click', (e) => {
@@ -1074,7 +1095,7 @@ export class HUD {
       this._modal(`<h2>👋 Bon retour !</h2><p class="sub">Absence : ${h ? h + ' h ' : ''}${m} min</p><div class="box"><div class="kv total"><span>Recettes hors ligne</span><b class="num good">+${fmtMoney(g.offline.gain)}</b></div></div><button class="big ok">Encaisser</button>`);
     } else if (!g.state.intro && !new URLSearchParams(location.search).has('partie') && !hostTransfer()) {
       g.state.intro = true;
-      setTimeout(() => this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
+      setTimeout(() => ECON.id !== 'valneige' ? this.worldIntro() : this._modal(`<h2>🏔️ Bienvenue à ${esc(g.state.name)}</h2><p class="sub">Ta petite station ouvre ses portes.</p>
         <div class="box">
           <div class="kv"><span>🎟️ Vends des forfaits</span><b>+ de skieurs</b></div>
           <div class="kv"><span>⬆️ Touche un bâtiment</span><b>Améliorer</b></div>

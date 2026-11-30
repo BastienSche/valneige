@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Noise } from '../noise.js';
 import { smoothstep, lerp, clamp, easeOutCubic } from '../util.js';
+import { FLATS } from './landmarks.js';
 import { LIFTS, PLOTS, MASSIFS, TERRAIN, THEME } from '../config.js';
 
 export const SIZE = 900;
@@ -36,13 +37,22 @@ function baseHeight(x, z) {
   const sideRise = smoothstep(180, 300, Math.abs(x));
   h += n * (5 + (16 * rise + 14 * sideRise) * TERRAIN.rough);
   const r = noise.ridged(x * 0.012 + 7.3, z * 0.012 - 3.1, 3);
-  h += r * 16 * TERRAIN.rough * Math.max(rise, sideRise * 0.8);
+  h += r * 16 * TERRAIN.rough * (TERRAIN.soft ?? 1) * Math.max(rise, sideRise * 0.8);
   // aplanissement : village + front de neige
   const flatZ = smoothstep(2, 30, z) * (1 - smoothstep(150, 200, z));
   const flatX = 1 - smoothstep(165, 215, Math.abs(x - 10));
   const m = flatZ * flatX;
   const vh = Math.max(0, 40 - z) * 0.045 + noise.fbm(x * 0.02, z * 0.02, 2) * 0.35 * (1 - smoothstep(30, 46, z));
-  return lerp(h, vh, m);
+  let y = lerp(h, vh, m);
+  // mer au sud
+  if (TERRAIN.sea) y = lerp(y, -16, smoothstep(250, 300, z));
+  // dunes en vagues, cratères
+  if (TERRAIN.waves) y += Math.sin(x * 0.05 + Math.sin(z * 0.03) * 2) * TERRAIN.waves * (1 - m) * (0.4 + 0.6 * rise);
+  for (const [cx, cz, cr, cd] of TERRAIN.craters || []) {
+    const d = Math.hypot(x - cx, z - cz) / cr;
+    if (d < 1.5) y += d < 1 ? -cd * (1 - d * d) : cd * 0.35 * Math.sin(((d - 1) / 0.5) * Math.PI);
+  }
+  return y;
 }
 
 // zones aplanies autour des gares et bâtiments d'altitude
@@ -56,6 +66,8 @@ function initPads() {
   for (const p of PLOTS) {
     if (p.mountain) PADS.push({ x: p.x, z: p.z, r: 15, h: baseHeight(p.x, p.z) });
   }
+  // monuments : entaillés dans le flanc, jamais perchés dessus
+  for (const [x, z, r] of FLATS[THEME.world] || []) PADS.push({ x, z, r, h: Math.min(baseHeight(x, z), (baseHeight(x, z) + baseHeight(x - Math.sign(x) * r, z)) / 2) });
 }
 
 function rawHeight(x, z) {
@@ -117,7 +129,7 @@ const SNOW_SHADE = new THREE.Color();
 const SNOW_WARM = new THREE.Color();
 const PACKED = new THREE.Color('#f4f7fb');
 let ROCKS = [];
-const ICE = new THREE.Color('#c4ebff'), ICE2 = new THREE.Color('#8fd2f7'), BASALT = new THREE.Color('#4b4358');
+const ICE = new THREE.Color('#c4ebff'), ICE2 = new THREE.Color('#8fd2f7'), BASALT = new THREE.Color('#4b4358'), VEIN = new THREE.Color('#ff6a2a');
 const _c = new THREE.Color();
 const _A = new THREE.Vector3(), _B = new THREE.Vector3(), _C = new THREE.Vector3(), _D = new THREE.Vector3();
 const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _fn = new THREE.Vector3();
@@ -157,7 +169,12 @@ function face(G, a, b, d, p) {
     if (dark) _c.lerp(BASALT, dark * 0.8);
     _c.lerp(SNOW, smoothstep(steep - 0.08, steep, _fn.y) * 0.45);
   }
-  if (z > 44 && z < 150 && Math.abs(x - 10) < 170) _c.lerp(PACKED, 0.6);
+  // veines de lave qui affleurent
+  if (THEME.veins && h > 10 && (z < 10 || Math.abs(x - 10) > 178)) {
+    const l = Math.abs(noise.noise2(x * 0.017 + 40, z * 0.017 - 9) + nf * 0.04);
+    if (l < 0.05) _c.lerp(VEIN, 0.9 - l * 8);
+  }
+  if (z > 44 && z < 150 && Math.abs(x - 10) < 170) _c.lerp(PACKED, THEME.packed ? 0.75 : 0.6);
   const jitter = 1 + nf * 0.018;
   for (const v of [a, b, d]) {
     G.pos[p] = v.x; G.pos[p + 1] = v.y; G.pos[p + 2] = v.z;
@@ -353,6 +370,7 @@ export function buildTerrain() {
   SNOW.set(THEME.snow);
   SNOW_SHADE.set(THEME.shade);
   SNOW_WARM.set(THEME.warm);
+  if (THEME.packed) PACKED.set(THEME.packed);
   ROCKS = THEME.rocks.map((c) => new THREE.Color(c));
   initPads();
   for (let j = CORE; j <= ROWS; j++) {

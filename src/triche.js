@@ -1,35 +1,43 @@
 // BOUTONS DE TEST, À RETIRER : argent illimité et niveau illimité.
 // Pour les enlever : supprimer ce fichier et les lignes marquées « triche » dans game.js, advisor.js, util.js et ui/hud.js
 // (niveau(S) redevient S.level).
+import { meta, saveMeta } from './meta.js';
+
 export const INFINI = 9e15; // affiché « ∞ € » par fmtMoney
-
 /** à chaque image : l'argent reste plein tant que le bouton est activé */
-export function tricheTick(S) { if (S.triche) S.money = INFINI; }
-
-export function tricheOn(S) { return !!S.triche; }
-
+export function tricheTick(S) { if (meta.triche) S.money = INFINI; }
+export const tricheOn = () => !!meta.triche;
 /** active (en gardant l'argent réel de côté) ou coupe (en le rendant) */
 export function tricheToggle(game) {
   const S = game.state;
-  if (S.triche) {
-    S.money = S.triche.avant;
-    delete S.triche;
+  if (meta.triche) {
+    S.money = meta.triche.avant;
+    meta.triche = undefined;
   } else {
     game.backupNow('avant argent illimité');
-    S.triche = { avant: S.money };
+    meta.triche = { avant: S.money };
     S.money = INFINI;
   }
+  saveMeta();
   game.save();
 }
 
 // ───── niveau illimité : le vrai niveau et l'expérience ne sont jamais modifiés ─────
 export const NIVEAU = 99;
+export const tricheNivOn = () => !!meta.tricheNiv;
 /** niveau pris en compte pour les déblocages, les limites et les niveaux d'or */
-export const niveau = (S) => (S.tricheNiv ? NIVEAU : S.level);
+export const niveau = (S) => (meta.tricheNiv ? NIVEAU : S.level);
 export function tricheNiveau(game) {
-  const S = game.state;
-  if (S.tricheNiv) delete S.tricheNiv; else S.tricheNiv = true;
-  if (S.speed === 4 && !game.can('speed4')) S.speed = 2;
+  meta.tricheNiv = meta.tricheNiv ? undefined : true;
+  if (game.state.speed === 4 && !game.can('speed4')) game.state.speed = 2;
   game.refreshMarkers();
+  saveMeta();
   game.save();
+}
+
+// ───── accès à tous les mondes ─────
+export const tricheMondesOn = () => !!meta.tricheMondes;
+export function tricheMondes() {
+  meta.tricheMondes = meta.tricheMondes ? undefined : true;
+  saveMeta();
 }

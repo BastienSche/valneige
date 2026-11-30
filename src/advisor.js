@@ -17,7 +17,7 @@ const LIMITS = {
 };
 /** { n, max, next } : combien on peut en avoir, et comment en débloquer un de plus */
 export function limitOf(g, type) {
-  const L = LIMITS[type];
+  const L = LIMITS[type] || BUILDINGS[type].limit;
   if (!L) return { n: 99, max: 99, next: '' };
   const [base, per, dis, max] = L;
   const lvl = niveau(g.state), land = g.land(), d = Math.min(3, Math.floor(land / 8));
@@ -64,6 +64,25 @@ export const COMBOS = [
   { id: 'ville', icon: '🏘️', name: 'Petite ville', cats: ['hebergement', 'commerce'], pct: 5, tip: 'Un village qui grandit, des lits partout.', parts: [n('clear', 'Parcelles défrichées', '🪓', [4, 12, 24], (g) => g.land()), b('Hébergements', '🛏️', ['chalet', 'auberge', 'residence', 'hotel', 'palace'], [6, 20, 45])] },
   { id: 'geants', icon: '🏔️', name: 'Grands espaces', cats: ['appeal'], pct: 4, tip: 'Des massifs entiers à explorer.', parts: [n('massif', 'Massifs', '🏔️', [1, 2, 4], (g) => Object.keys(g.state.massifs).length), n('lift', 'Remontées des massifs', '🚠', [1, 3, 6], (g) => Object.keys(g.state.lifts).filter((id) => LIFTS[id]?.massif || (LIFTS[id]?.from && LIFTS[LIFTS[id].from]?.massif)).length)] },
 ];
+
+// synergie propre à chaque monde, autour de ses bâtiments uniques
+const SIG = [1, 4, 9];
+const WORLD_COMBOS = {
+  combe: () => ({ icon: '🍄', name: 'Peuple de la forêt', cats: ['hebergement', 'commerce'], pct: 9, tip: 'Le lodge, la halle et des balades de nuit sous les champignons.', parts: [b('Grand Lodge', '🪵', ['lodge'], SIG), b('Grande Halle', '🏬', ['halle'], SIG), s('Pistes nocturnes', '💡', (d) => d.style === 'night', [1, 2, 3], 'Style Nocturne')] }),
+  dunes: () => ({ icon: '🐪', name: 'Route des caravanes', cats: ['commerce', 'arrivals'], pct: 8, tip: 'Les caravanes s’arrêtent où l’on dort, où l’on mange et où l’on marchande.', parts: [b('Riad', '🕌', ['riad'], SIG), b('Grand Souk', '🏺', ['souk'], SIG), b('Crêperies', '🥞', ['creperie'], [1, 4, 9])] }),
+  nordlys: () => ({ icon: '🌌', name: 'Nuit boréale', cats: ['hebergement', 'loisirs'], pct: 9, tip: 'L’aurore se regarde au chaud, ou skis aux pieds.', parts: [b('Hôtel de Glace', '❄️', ['glacehotel'], SIG), b('Dôme des Aurores', '🌌', ['aurorium'], SIG), s('Pistes nocturnes', '💡', (d) => d.style === 'night', [1, 2, 3], 'Style Nocturne')] }),
+  sucre: () => ({ icon: '🍭', name: 'Pays des merveilles', cats: ['restauration', 'hebergement'], pct: 9, tip: 'Un château, des gâteaux et des bonshommes partout.', parts: [b('Pâtisserie Royale', '🍰', ['patisserie'], SIG), b('Château de Sucre', '🏰', ['chateau'], SIG), b('Bonshommes', '⛄', ['dBonhomme'], [2, 5, 9])] }),
+  brasier: () => ({ icon: '🌋', name: 'Cœur de lave', cats: ['spa', 'restauration'], pct: 10, tip: 'Frissons au cratère, thermes brûlants, secours tout proches.', parts: [b('Thermes du Volcan', '🌋', ['thermes'], SIG), b('Table du Cratère', '🔥', ['forge'], SIG), b('Secours', '⛑️', ['secours'], [1, 3, 6])] }),
+  titan: () => ({ icon: '🏯', name: 'Chemin des sages', cats: ['hebergement', 'commerce', 'appeal'], pct: 8, tip: 'Le luxe céleste, les grandes marques et une table étoilée.', parts: [b('Palace Céleste', '🏯', ['celeste'], SIG), b('Galerie des Nuages', '🛒', ['megamall'], SIG), b('Table étoilée', '⭐', ['gastro'], [1, 4, 9])] }),
+  lune: () => ({ icon: '🚀', name: 'Cité lunaire', cats: ['loisirs', 'hebergement', 'forfaits'], pct: 8, tip: 'Une base, une arène et des sauts sans fin.', parts: [b('Base Horizon', '🛰️', ['dome'], SIG), b('Arène Zéro G', '🪐', ['arena'], SIG), s('Freestyle', '🤸', (d) => d.style === 'park' || d.diff === 'park', [1, 2, 3], 'Style Freestyle')] }),
+};
+/** ajoute la synergie du monde, et range ses bâtiments uniques dans les combos existants */
+export function worldCombos(id) {
+  if (!WORLD_COMBOS[id] || COMBOS.some((c) => c.id === 'monde')) return;
+  COMBOS.unshift({ id: 'monde', ...WORLD_COMBOS[id]() });
+  const like = { lodging: 'hotel', food: 'restaurant', shop: 'boutique', spa: 'spa', fun: 'cinema' };
+  for (const t in BUILDINGS) if (BUILDINGS[t].own === id) for (const c of COMBOS) if (c.id !== 'monde') for (const p of c.parts) if (p.types?.includes(like[BUILDINGS[t].kind])) p.types.push(t);
+}
 
 export const starsOf = (g, c) => Math.min(...c.parts.map((p) => { const v = p.val(g); return p.need.filter((x) => v >= x).length; }));
 
@@ -112,6 +131,8 @@ export function stepFor(g, p) {
     }
     opts.sort((a, c) => a.cost * a.w - c.cost * c.w);
     if (opts[0]) return opts[0];
+    const later = types.filter((t) => !BUILDINGS[t].mountain).map((t) => g.typeInfo(t)).filter((i) => !i.full && i.unlock > niveau(g.state)).sort((a, c) => a.unlock - c.unlock)[0];
+    if (later) return { label: `🔒 Niveau ${later.unlock}`, cost: Infinity, act: { t: 'place', type: later.type } };
     const locked = types.map((t) => BUILDINGS[t]).find((d) => d.req && !g.reqOk(d.req));
     return locked ? { label: `🔒 ${LIFTS[locked.req.lift]?.name || 'Plus tard'}`, cost: Infinity, act: { t: 'tab', tab: 'lift' } } : null;
   }

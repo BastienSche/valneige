@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ECON, THEME, DIFF, T_OPEN, T_CLOSE } from './config.js';
 import { heightAt } from './world/terrain.js';
 import { talent } from './meta.js';
-import { rand, pick, clamp } from './util.js';
+import { fmtMoney, rand, pick, clamp } from './util.js';
 import { sfx } from './audio.js';
 
 const RISKY = { red: 0.35, black: 1, extreme: 1.5 };
@@ -37,6 +37,7 @@ export class Hazards {
     }
     const hot = Object.values(this.g.world.slopes).filter((s) => s.built && this.risk(s.id) > 0.6);
     if (hot.length) setTimeout(() => this.hud.toast(`Risque d’avalanche : ${hot.map((s) => s.def.name).slice(0, 2).join(', ')}`, '⚠️', 'bad'), 2600);
+    this.eventAt = THEME.event && Math.random() < 0.65 ? rand(T_OPEN + 50, T_CLOSE - 70) : null;
     this.eruptAt = THEME.lava && Math.random() < 0.55 ? rand(T_OPEN + 40, T_CLOSE - 60) : null;
   }
 
@@ -109,6 +110,22 @@ export class Hazards {
     if (!this.hud.ski.active && !this.hud.draw.active) this.hud.rig.flyTo(new THREE.Vector3(x, heightAt(x, z), z), 250, { az: 0.2, polar: 1.12, time: 1.4 });
   }
 
+  /** évènement propre au monde */
+  worldEvent() {
+    const G = this.g, S = G.state, fx = G.world.fx, fair = G.fairPrice();
+    const open = Object.values(G.world.slopes).filter((s) => s.open);
+    const all = (n) => { for (const v of G.sim.list) v.sat += n; };
+    const near = () => { const s = pick(open); return s ? s.mid : G.hud?.rig?.target || new THREE.Vector3(); };
+    switch (THEME.event) {
+      case 'wolves': { const s = pick(open); if (!s) return; s.shut = 20; all(-1.5); this.hud.banner('MEUTE DE LOUPS', `${s.def.name} fermée le temps qu’ils passent`, '🐺', 'bad'); sfx('roar'); break; }
+      case 'caravan': { let n = 0; for (let k = 0; k < 24; k++) if (G.sim.count < G.capacity() + 24 && G.sim.spawn()) n++; G.earn('bonus', Math.round(fair * 14)); this.hud.banner('CARAVANE', `${n} voyageurs arrivent, bourses pleines`, '🐪', 'gold'); sfx('win'); break; }
+      case 'whales': all(4); this.hud.banner('BALEINES AU LARGE', 'Tout le monde s’émerveille', '🐋', 'gold'); sfx('win'); break;
+      case 'candy': { const gain = Math.round(fair * 22); G.earn('bonus', gain); all(3); for (let k = 0; k < 7; k++) { const p = near(); fx.confetti(p.x + rand(-25, 25), p.y + 30, p.z + rand(-25, 25), 45); } this.hud.banner('PLUIE DE BONBONS', '+' + fmtMoney(gain), '🍬', 'gold'); sfx('win'); break; }
+      case 'monks': S.rating = clamp(S.rating + 0.06, 0.3, 5); all(3); this.hud.banner('BÉNÉDICTION', 'Les moines descendent du temple', '🙏', 'gold'); sfx('win'); break;
+      case 'meteor': { for (let k = 0; k < 2; k++) { const s = pick(open); if (!s) break; s.shut = 16; for (let q = 0; q < 3; q++) fx.burst(s.mid.x + rand(-14, 14), s.mid.y + 6, s.mid.z + rand(-14, 14), [1, 0.55, 0.15], 60, 16); } this.hud.rig.quake = 2.4; all(1.5); this.hud.banner('PLUIE DE MÉTÉORES', 'Pistes touchées fermées un moment', '☄️', 'bad'); sfx('boom'); break; }
+    }
+  }
+
   // ────────── boucle ──────────
   update(dt) {
     const G = this.g, S = G.state, fx = G.world.fx;
@@ -123,6 +140,9 @@ export class Hazards {
         if (r < 0.55 || !s.open) continue;
         if (Math.random() < (r - 0.5) * 0.0042 * m * Math.sqrt(ECON.danger)) { this.avalanche(s); break; }
       }
+    }
+    if (mins && G.liftsOpen && !this.slides.length && !this.hud.ski.active) {
+      if (this.eventAt && S.minutes > this.eventAt) { this.eventAt = null; this.worldEvent(); }
       if (this.eruptAt && S.minutes > this.eruptAt) { this.eruptAt = null; this.eruption(); }
     }
     const p = this._p || (this._p = new THREE.Vector3());

@@ -8,7 +8,7 @@ import { VisitorSim } from './sim/visitors.js';
 import { clamp, lerp, pick, weightedPick, rand, fmtMoney } from './util.js';
 import { heightAt } from './world/terrain.js';
 import { storeSave, clearSave, reload } from './native.js';
-import { meta, saveMeta, saveKey, talent } from './meta.js';
+import { META_KEY, meta, saveMeta, saveKey, talent } from './meta.js';
 import { CAMPAIGNS, newQuests, questDef } from './progress.js';
 import { smoothRun } from './world/router.js';
 import { GroundPath } from './world/paths.js';
@@ -18,7 +18,8 @@ import { tileRect, clearQuote } from './clear.js';
 import { backup, backups, healthy, repair } from './saves.js';
 import { note } from './journal.js';
 import { tricheTick, niveau } from './triche.js'; // triche
-import { limitOf, goldGate, copyWeight, refreshCombos, COMBOS } from './advisor.js';
+import { convert, convertCost } from './eco.js';
+import { limitOf, goldGate, copyWeight, refreshCombos, worldCombos, COMBOS } from './advisor.js';
 
 const OPT0 = {};
 const MAX_VISITORS = 340;
@@ -46,7 +47,7 @@ function newDay() {
 
 function freshState() {
   return {
-    v: 1, name: ECON.name, money: Math.round(START_MONEY * ECON.mult * ECON.hard * (ECON.mult > 1 ? 2 : 1)), day: 1, minutes: T_ARRIVE - 15, speed: 1, ticketPrice: START_TICKET * ECON.mult, rating: 2.6,
+    v: 1, name: ECON.name, money: START_MONEY, day: 1, minutes: T_ARRIVE - 15, speed: 1, ticketPrice: START_TICKET * ECON.mult, rating: 2.6,
     weather: 'sun', nextWeather: 'cloud', powder: false,
     plots: {}, lifts: {}, slopes: {}, guests: {}, today: newDay(), history: [],
     totals: { visitors: 0, earned: 0, bestProfit: 0, bestVisitors: 0, bestRides: 0 },
@@ -69,9 +70,11 @@ export class Game {
     this.facilities = {};
     this.reserved = {};
     this.park = {}; // parkings du jour : { n, r }
+    worldCombos(ECON.id);
     this.state = freshState();
     this.hadSave = false;
     this.load();
+    this._wallet();
     this._restore();
     this.sim = new VisitorSim(this);
     this._afterLoad();
@@ -130,6 +133,10 @@ export class Game {
     this.lastSeen = this.state.savedAt = Date.now();
     this.state.sid = this.sid;
     storeSave(this.key, JSON.stringify(this.state));
+    // l'argent est commun à toutes les stations
+    meta.wallet = this.state.money;
+    meta.eco = 2;
+    saveMeta();
   }
 
   /** aucune valeur invalide ne part dans la sauvegarde : on reprend la dernière bonne */
@@ -144,7 +151,50 @@ export class Game {
 
   backupNow(why) { backup(this.key, JSON.stringify(this.state), why); }
 
+  /** argent commun : on le reprend en arrivant ; les anciennes parties (un compte par station) sont réunies et converties */
+  _wallet() {
+    const S = this.state, was = S.eco;
+    if (S.triche) { meta.triche = { avant: S.triche.avant * convert(ECON.id, S.eco) }; delete S.triche; }
+    if (S.tricheNiv) { meta.tricheNiv = true; delete S.tricheNiv; }
+    if (S.eco !== 2) {
+      const k = this.hadSave ? convert(ECON.id, S.eco) : 1, c = this.hadSave ? convertCost(ECON.id, S.eco) : 1;
+      S.eco = 2;
+      if (k !== 1) {
+        const all = (o, f) => { for (const x in o || {}) if (Number.isFinite(o[x])) o[x] *= f; };
+        S.money *= k;
+        S.ticketPrice = Math.max(1, Math.round(S.ticketPrice * k));
+        for (const x of ['earned', 'bestProfit']) S.totals[x] *= k;
+        for (const h of S.history) for (const x of ['revenue', 'upkeep', 'profit']) h[x] *= k;
+        for (const id in S.hist) for (const h of S.hist[id]) h.r *= k;
+        all(S.today.revenue, k); all(S.tg, k); all(S.sg, k);
+        for (const h of S.catHist || []) all(h, k);
+        for (const d of [...S.custom.slopes, ...S.custom.lifts]) { d.cost *= c; d.upgrade = d.upgrade.map((x) => Math.round(x * c)); }
+        for (const p of S.custom.plots) if (p.cost) p.cost = Math.round(p.cost * c);
+      }
+    }
+    if (meta.eco !== 2) {
+      // on additionne les comptes séparés des stations ; celles déjà réunies partagent le même, compté une fois
+      const acc = [{ m: S.money, one: was === 2, t: Infinity }];
+      for (const id of meta.owned) {
+        if (id === ECON.id) continue;
+        try {
+          const o = JSON.parse(localStorage.getItem(saveKey(id)) || 'null');
+          if (Number.isFinite(o?.money) && !o.triche && o.money < 4e15) acc.push({ m: o.money * convert(id, o.eco), one: o.eco === 2, t: o.savedAt || 0 });
+        } catch { /* station illisible */ }
+        if (meta.stats[id]) meta.stats[id].profit = (meta.stats[id].profit || 0) * convert(id, 0);
+      }
+      const last = acc.filter((x) => x.one).sort((x, y) => y.t - x.t)[0];
+      const sum = acc.reduce((n, x) => n + (x.one ? 0 : x.m), 0) + (last ? last.m : 0);
+      meta.wallet = meta.triche ? S.money : sum;
+      meta.eco = 2;
+      S.money = meta.wallet;
+    } else if (Number.isFinite(meta.wallet)) S.money = meta.wallet;
+    // on n'arrive jamais les poches vides dans une nouvelle station
+    if (!this.hadSave) S.money = Math.max(S.money, START_MONEY * (ECON.id === 'valneige' ? 1 : ECON.mult * ECON.hard * 2.5));
+  }
+
   reset() {
+    if (meta.owned.length < 2) { meta.wallet = null; storeSave(META_KEY, JSON.stringify(meta)); }
     this.backupNow('avant remise à zéro');
     this.noSave = true;
     clearSave(this.key).finally(() => reload());
@@ -236,8 +286,8 @@ export class Game {
     const free = list.filter((n) => !used.includes(n));
     return free.length ? pick(free) : `${pick(list)} ${this.state.custom.n + 1}`;
   }
-  maxSlopes() { return MAX_SLOPES + this.ownedMassifs().reduce((a, m) => a + m.slopes, 0); }
-  maxLifts() { return MAX_LIFTS + this.ownedMassifs().reduce((a, m) => a + m.lifts, 0); }
+  maxSlopes() { return Math.round(MAX_SLOPES * (0.6 + 0.4 * ECON.crowd)) + this.ownedMassifs().reduce((a, m) => a + m.slopes, 0); }
+  maxLifts() { return Math.round(MAX_LIFTS * ECON.crowd) + this.ownedMassifs().reduce((a, m) => a + m.lifts, 0); }
   ownedMassifs() { return Object.keys(this.state.massifs).map((id) => MASSIFS[id]); }
 
   // ────────── massifs ──────────
@@ -746,6 +796,11 @@ export class Game {
   }
 
   // ────────── étoiles de station ──────────
+  /** affluence du monde : elle monte avec le niveau, pour ne pas noyer une station qui débute */
+  crowd() { return 1 + (ECON.crowd - 1) * clamp((this.state.level - 1) / 7, 0.15, 1); }
+  /** exigence des clients : elle grandit avec la réputation de la station */
+  demand() { return ECON.demand * clamp((this.state.level - 1) / 9, 0.2, 1); }
+
   starList() {
     const S = this.state;
     return [
@@ -857,7 +912,7 @@ export class Game {
   _capacity() {
     const pk = this.idsOf('parking').reduce((a, id) => a + gx(BUILDINGS.parking.capacity, this.state.plots[id], 1.05), 0);
     const ms = this.ownedMassifs().reduce((a, m) => a + m.skiers, 0) + 10 * talent('place');
-    return Math.min(MAX_VISITORS + ms, 630, BASE_CAPACITY + pk + ms + Math.round(this.totalBeds() * 0.6));
+    return Math.min(Math.round(MAX_VISITORS * ECON.crowd) + ms, 630, Math.round(BASE_CAPACITY * this.crowd()) + pk + ms + Math.round(this.totalBeds() * 0.6));
   }
   arrivalRate() {
     const S = this.state;
@@ -867,7 +922,7 @@ export class Game {
     const price = clamp(Math.pow(this.fairPrice() / Math.max(1, S.ticketPrice), 1.4), 0.12, 1.35);
     const tour = this.idsOf('office').reduce((a, id) => a + 0.04 * Math.min(10, S.plots[id]), 0);
     const pub = (1 + Math.min(1, tour)) * (S.camp ? CAMPAIGNS[S.camp.id].mul : 1) * (1 + 0.05 * talent('renom'));
-    return pub * (1 + (this.comboMul.arrivals || 0)) * (0.1 + this.appeal() * 0.0055) * (0.4 + 0.22 * S.rating) * price * WEATHERS[S.weather].arrivals * (S.powder ? 1.2 : 1) * tod;
+    return this.crowd() * pub * (1 + (this.comboMul.arrivals || 0)) * (0.1 + this.appeal() * 0.0055) * (0.4 + 0.22 * S.rating) * price * WEATHERS[S.weather].arrivals * (S.powder ? 1.2 : 1) * tod;
   }
   upkeep() {
     let u = 0;
@@ -879,7 +934,11 @@ export class Game {
 
   // ────────── déblocages ──────────
   /** meilleur niveau atteint, toutes stations confondues */
-  lvlAll() { return Math.max(niveau(this.state), ...Object.values(meta.stats).map((x) => x.level || 0)); }
+  lvlAll() {
+    // l'expérience acquise ailleurs ouvre les bases (jusqu'au niveau 6), le reste se gagne ici
+    const away = Math.max(0, ...Object.keys(meta.stats).filter((k) => k !== ECON.id).map((k) => meta.stats[k].level || 0));
+    return Math.max(niveau(this.state), Math.min(6, away));
+  }
   can(tool) { return this.lvlAll() >= UNLOCK.tool[tool]; }
   unlockOf(kind, key) {
     if (kind === 'plot') return UNLOCK.plot[key] || 1;
@@ -1145,7 +1204,7 @@ export class Game {
   recordReview(v) {
     const S = this.state;
     if (!Number.isFinite(v.sat)) { note('Satisfaction invalide'); return; }
-    const sat = clamp(v.sat, 0, 100);
+    const sat = clamp(v.sat - this.demand(), 0, 100); // clients plus exigeants
     S.today.satSum += sat;
     S.today.satN++;
     S.rating = clamp(lerp(S.rating, sat / 20, 0.03), 0.3, 5);
@@ -1177,7 +1236,10 @@ export class Game {
       case 'yeti': return !!S.flags.yeti;
       case 'v300': return S.today.visitors >= 300;
       case 'rating47': return S.rating >= 4.7;
+      case 'monde': return this.comboStars.monde >= 1;
+      case 'monde3': return this.comboStars.monde >= 3;
     }
+    if (id.startsWith('sig_')) return this.idsOf(id.slice(4)).length > 0;
     return false;
   }
 

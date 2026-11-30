@@ -25,11 +25,13 @@ export const START_MONEY = 1200;
 export const START_TICKET = 18;
 
 // Propres à la station jouée (voir stations.js)
-export const ECON = { id: 'valneige', mult: 1, hard: 1, danger: 1, name: 'Valneige' };
+export const ECON = { id: 'valneige', mult: 1, hard: 1, crowd: 1, demand: 0, grand: 1, danger: 1, name: 'Valneige' };
 export const TERRAIN = { seed: 4242, rise: 95, peaks: [[5, -242, 80, 62, 95], [-110, -190, 70, 60, 58], [125, -132, 62, 55, 36]], side: 140, back: 120, rough: 1 };
 export const THEME = {
   snow: '#fbfdff', shade: '#dfeaf7', warm: '#fff9f0', rocks: ['#7f828c', '#6d717c', '#8d8f97', '#62666f'], pines: ['#24503a', '#2f6146', '#2c5a3e', '#3a6e4c'],
   trees: 1, sky: '#ffffff', skyK: 0, aurora: 0, polar: 1, lava: null, steep: 0, weather: { sun: 4, cloud: 2.6, snow: 2.4, fog: 0.8 },
+  far: ['#eef3fa', '#b9c6d8', '#93a3bb'], // montagnes lointaines
+  // propres aux autres mondes : world, tree, tip, mat, packed, run, road, flake, air, sea, space, planet, gravity, event, snowName
 };
 
 export const DIFF = {
@@ -244,7 +246,7 @@ export function footBox(type, rot = 0) {
   const key = type + Math.round((rot * 2) / Math.PI);
   const hit = _fb.get(key);
   if (hit) return hit;
-  const [a, b, c, d] = FOOT[type] || [-5, 5, -4.5, 4.5];
+  const def = BUILDINGS[type], [a, b, c, d] = (FOOT[type] || FOOT[def?.model] || [-5, 5, -4.5, 4.5]).map((v) => v * (def?.scale || 1));
   const C = Math.round(Math.cos(rot)), S = Math.round(Math.sin(rot));
   const p = [[a, c], [b, c], [a, d], [b, d]].map(([x, z]) => [x * C + z * S, -x * S + z * C]);
   const out = [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))];

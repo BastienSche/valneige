@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLOTS, BUILDINGS, DISTRICTS, footBox, LIFTS, SLOPES, MASSIFS, THEME, diffOf, GAPS_X, STREET_Z, SNOW_Z, NORTH_Z, SOUTH_Z } from '../config.js';
+import { ECON, PLOTS, BUILDINGS, DISTRICTS, footBox, LIFTS, SLOPES, MASSIFS, THEME, diffOf, GAPS_X, STREET_Z, SNOW_Z, NORTH_Z, SOUTH_Z } from '../config.js';
 import { buildTerrain, heightAt, flatten, openNorth, growStart, growStep, massifDelta, massifGhost, setTerrace, dropTerrace, settle, carve } from './terrain.js';
 import { findRun, smoothRun } from './router.js';
 import { Sky } from './sky.js';
@@ -12,7 +12,8 @@ import { GroundPath, ribbonGeometry } from './paths.js';
 import { Builder, ColorBuilder } from './builder.js';
 import { MAT, makeSign, setNightMaterials } from './materials.js';
 import { Batch } from './batch.js';
-import { Ways, ROAD_W, roadGeometries, roadMesh } from './ways.js';
+import { Ways, ROAD_W, roadGeometries, roadMesh, themeRoads } from './ways.js';
+import { Scenery, applyPalette } from './scenery.js';
 import { buildModel, buildPlotMarker, BUILDING_DECOR } from './buildings.js';
 import { clamp, easeOutElastic, rand, pick } from '../util.js';
 
@@ -37,6 +38,8 @@ export class PlotEntity {
     this.type = plot.type;
     this.def = BUILDINGS[plot.type];
     this.height = 8;
+    this.k = this.def.scale || 1; // échelle au sol
+    this.ky = this.k * ECON.grand; // échelle en hauteur
     this.rot = plot.rot ?? (plot.face > 0 ? 0 : Math.PI);
     this.pos = new THREE.Vector3(plot.x, heightAt(plot.x, plot.z), plot.z);
     this.level = 0;
@@ -73,7 +76,9 @@ export class PlotEntity {
 
   toWorld(lx, lz, y = 0, out = new THREE.Vector3()) {
     const c = Math.cos(this.rot), s = Math.sin(this.rot);
-    return out.set(this.pos.x + lx * c + lz * s, this.pos.y + y, this.pos.z - lx * s + lz * c);
+    lx *= this.k;
+    lz *= this.k;
+    return out.set(this.pos.x + lx * c + lz * s, this.pos.y + y * this.ky, this.pos.z - lx * s + lz * c);
   }
 
   showMarker(on) {
@@ -101,6 +106,7 @@ export class PlotEntity {
       });
       m.group.position.copy(this.pos);
       m.group.rotation.y = this.rot;
+      m.group.scale.set(this.k, this.ky, this.k);
       this.ghost = m.group;
       this.world.scene.add(this.ghost);
     }
@@ -130,6 +136,7 @@ export class PlotEntity {
     this.group = m.group;
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.rot;
+    this.group.scale.set(this.k, this.ky, this.k);
     this.group.userData.pick = { kind: 'plot', id: this.id };
     this.world.scene.add(this.group);
     this.world.pickables.add(this.group);
@@ -175,11 +182,11 @@ export class PlotEntity {
     if (this.anim < 1 && this.group) {
       this.anim = Math.min(1, this.anim + dt * 0.9);
       const e = easeOutElastic(this.anim);
-      if (this.first) this.group.scale.set(0.4 + 0.6 * Math.min(1.1, e), Math.max(0.01, e), 0.4 + 0.6 * Math.min(1.1, e));
-      else this.group.scale.set(1, 0.7 + 0.3 * e, 1);
+      const k = this.k * (this.first ? 0.4 + 0.6 * Math.min(1.1, e) : 1);
+      this.group.scale.set(k, this.ky * (this.first ? Math.max(0.01, e) : 0.7 + 0.3 * e), k);
       if (this.anim >= 1) {
         this.world.batch.touch();
-        this.group.scale.setScalar(1);
+        this.group.scale.set(this.k, this.ky, this.k);
         this.world.fx.confetti(this.pos.x, this.pos.y + 8, this.pos.z, 50);
       }
     }
@@ -191,6 +198,8 @@ export class World {
   constructor(scene) {
     this.scene = scene;
     this.pickables = new Set();
+    applyPalette();
+    themeRoads();
     this.sky = new Sky(scene);
     this.terrain = buildTerrain();
     scene.add(this.terrain);
@@ -210,6 +219,7 @@ export class World {
     this.nature.onFall = (x, y, z) => { this.fx.puff(x, y + 0.4, z, 9, 1.6, 4); this.onTreeFall?.(); };
     this._buildNature();
     this._buildVillage();
+    this.scenery = new Scenery(scene);
     this._buildCars();
     this._buildGroomers();
     this._buildBalloon();
@@ -819,7 +829,8 @@ export class World {
     const on = hour > 19.1 || hour < 7.3;
     const built = Object.values(this.slopes).filter((s) => s.built);
     this.groomers.forEach((gr, i) => {
-      if (!on || (i > 0 && built.length < 3)) {
+      if (gr.slope && !gr.slope.built) gr.slope = null; // piste vendue pendant le damage
+      if (!on || !built.length || (i > 0 && built.length < 3)) {
         gr.g.visible = false;
         gr.slope = null;
         return;
@@ -883,6 +894,7 @@ export class World {
     for (const id in this.plots) this.plots[id].update(dtReal);
     this.batch.update(dtReal, () => this._static());
     this.nature.update(dtReal);
+    this.scenery.update(dtReal);
     this.ways.update(dtReal);
     if (this._cam) this.nature.lod(this._cam, dtReal);
     this._updateGrowth(dtReal);
