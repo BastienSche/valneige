@@ -169,8 +169,15 @@ export class VisitorSim {
 
   route(v, target, zone) {
     const pts = [];
-    const x0 = v.pos.x, x1 = target.x;
-    const k0 = this._lane(v.pos.z), k1 = this._lane(target.z);
+    // on sort et on arrive par le chemin de l'établissement
+    const W = this.world.ways;
+    const A = v.zone === 'village' ? W.at(v.pos.x, v.pos.z, 7) : null, B = zone === 'village' ? W.at(target.x, target.z, 4) : null;
+    if (A && A === B) return { t: 'walk', pts: [target.clone()], i: 0, zone };
+    const a = A?.pts[A.pts.length - 1], b = B?.pts[B.pts.length - 1];
+    const jit = rand(-0.6, 0.6), P = ([x, z]) => new THREE.Vector3(x + jit, 0, z + jit * 0.5);
+    if (A) pts.push(...A.pts.slice(1).map(P));
+    const x0 = a ? a[0] : v.pos.x, x1 = b ? b[0] : target.x;
+    const k0 = this._lane(a ? a[1] : v.pos.z), k1 = this._lane(b ? b[1] : target.z);
     if (v.zone === 'village' && zone === 'village') {
       pts.push(...this._lanes(x0, k0, x1, k1));
     } else if (v.zone === 'village' && zone === 'snow') {
@@ -180,6 +187,7 @@ export class VisitorSim {
       const g = this._gap(x0, x1) + rand(-1.2, 1.2);
       pts.push(new THREE.Vector3(g, 0, SNOW_Z), this._street(g), ...this._lanes(g, 0, x1, k1));
     }
+    if (B) pts.push(...B.pts.slice(1).reverse().map(P));
     pts.push(target.clone());
     return { t: 'walk', pts, i: 0, zone };
   }

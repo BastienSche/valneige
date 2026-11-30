@@ -41,6 +41,7 @@ export class Batch {
     this.drop();
     const by = new Map();
     for (const root of roots) {
+      if (!root.visible) continue;
       root.updateWorldMatrix(true, true);
       root.traverse((o) => {
         if (!o.isMesh || o.isInstancedMesh || !o.visible || o.userData.live || Array.isArray(o.material) || o.material.transparent) return;

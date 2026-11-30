@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUILDINGS, PLOTS, LIFTS, SLOPES, MASSIFS, OBJECTIVES, WEATHERS, DIFF, SKILL_LABEL, xpFor, lv, gx } from '../config.js';
 import { REV_LABEL } from '../game.js';
 import { fmtMoney, fmtShort, fmtTime, clamp, pick } from '../util.js';
+import { allTiles } from '../clear.js';
 import { setSound, setMusic, sfx } from '../audio.js';
 import { canVibrate, setHaptics, isIOS, standalone, clearSave, reload, expo, native, hostTransfer } from '../native.js';
 import { meta, META_KEY, saveKey } from '../meta.js';
@@ -48,6 +49,7 @@ export class HUD {
     if (this.ski?.active) this.ski.quit();
     else if (this.draw?.active) this.draw.cancel();
     else if (this.place?.active) this.place.cancel();
+    else if (this.axe?.active) this.axe.cancel();
     else if (this.modal.classList.contains('open')) return true;
     else if (this.sheet.classList.contains('open')) this.goBack();
     else return false;
@@ -235,6 +237,20 @@ export class HUD {
     if (!quiet) this._refreshPins();
   }
 
+  /** ramasse les pourboires d'un élément ; vrai s'il y en avait */
+  grabTip(ent) {
+    const g = this.g;
+    if (!ent || (g.tips?.get(ent) || 0) < g.tipMin()) return false;
+    const got = g.collectTip(ent);
+    if (!got) return false;
+    sfx('coin2', 4);
+    this.flyCoins(_p.copy(ent.pos).setY(ent.pos.y + (ent.height || 6) + 2), 6);
+    const f = el('fl num tipgain', '+' + fmtMoney(got));
+    this.flEl.append(f);
+    this.floaters.push({ el: f, pos: ent.pos.clone().setY(ent.pos.y + (ent.height || 6) + 2), t: 0 });
+    return true;
+  }
+
   _updateTips() {
     const g = this.g;
     const s = this._ts || (this._ts = new THREE.Vector3());
@@ -245,16 +261,7 @@ export class HUD {
         if (!p) {
           const e = el('coinpin', '🪙', 'button');
           e.setAttribute('aria-label', 'Ramasser les pourboires');
-          e.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            const got = g.collectTip(ent);
-            if (!got) return;
-            sfx('coin2', 4);
-            this.flyCoins(_p.copy(ent.pos).setY(ent.pos.y + (ent.height || 6) + 2), 6);
-            const f = el('fl num tipgain', '+' + fmtMoney(got));
-            this.flEl.append(f);
-            this.floaters.push({ el: f, pos: ent.pos.clone().setY(ent.pos.y + (ent.height || 6) + 2), t: 0 });
-          });
+          e.addEventListener('click', (ev) => { ev.stopPropagation(); this.grabTip(ent); });
           this.pinsEl.append(e);
           p = { el: e };
           this.tipPins.set(ent, p);
@@ -819,7 +826,13 @@ export class HUD {
   _fillMassifs() {
     const g = this.g;
     const body = this.sheet.querySelector('.body');
-    body.innerHTML = '<div class="sec">🏔️ La montagne</div>';
+    body.innerHTML = '';
+    const left = allTiles().filter((k) => !g.state.clear[k]).length, n = Object.keys(g.state.clear).length;
+    const ax = el('card hero axe', '', 'button');
+    ax.innerHTML = `<span class="ico">🪓</span><span class="txt"><b>Couper la forêt</b><p>Choisis des parcelles au sol : les arbres tombent, le bois est vendu et tu peux y bâtir.</p><span class="tags num"><span class="tag">${n} parcelle${n > 1 ? 's' : ''} à toi</span>${left ? '' : '<span class="tag">Tout est défriché</span>'}</span></span><span class="price">GO</span>`;
+    ax.addEventListener('click', () => { sfx('click'); this.axe.start(); });
+    body.append(ax);
+    body.insertAdjacentHTML('beforeend', '<div class="sec">🏔️ La montagne</div>');
     for (const id in MASSIFS) {
       const i = g.massifInfo(id);
       const can = g.state.money >= i.cost;

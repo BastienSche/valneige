@@ -12,6 +12,7 @@ import { GroundPath, ribbonGeometry } from './paths.js';
 import { Builder, ColorBuilder } from './builder.js';
 import { MAT, makeSign, setNightMaterials } from './materials.js';
 import { Batch } from './batch.js';
+import { Ways } from './ways.js';
 import { buildModel, buildPlotMarker, BUILDING_DECOR } from './buildings.js';
 import { clamp, easeOutElastic, rand, pick } from '../util.js';
 
@@ -206,11 +207,13 @@ export class World {
     for (const id in SLOPES) this.slopes[id] = new Slope(scene, id, this.pickables);
     for (const p of PLOTS) this.plots[p.id] = new PlotEntity(this, p);
     this.nature = new Nature(scene);
+    this.nature.onFall = (x, y, z) => { this.fx.puff(x, y + 0.4, z, 9, 1.6, 4); this.onTreeFall?.(); };
     this._buildNature();
     this._buildVillage();
     this._buildCars();
     this._buildGroomers();
     this._buildBalloon();
+    this.ways = new Ways(this);
     this.time = 0;
     this.visitorsShown = 0;
   }
@@ -335,8 +338,12 @@ export class World {
     let lo = 1e9, hi = -1e9;
     for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) { const h = heightAt(x + a * R, z + b * R); lo = Math.min(lo, h); hi = Math.max(hi, h); }
     this.nature.clearZone((a, b) => Math.abs(a - x) < R + 2 && Math.abs(b - z) < R + 2, false);
+    this.nature.dropStumps((a, b) => a > x + F[0] - 1.5 && a < x + F[1] + 1.5 && b > z + F[2] - 1.5 && b < z + F[3] + 1.5);
     if (hi - lo > 0.7) this.flattenAt(x, z, R + 1);
   }
+
+  /** abat les arbres d'une parcelle */
+  cutTrees([a, b, c, d], instant) { this.nature.cut((x, z) => x >= a && x < c && z >= b && z < d, instant); }
 
   /** rues et lampadaires d'un quartier */
   openDistrict(id) {
@@ -826,6 +833,7 @@ export class World {
     for (const id in this.plots) this.plots[id].update(dtReal);
     this.batch.update(dtReal, () => this._static());
     this.nature.update(dtReal);
+    this.ways.update(dtReal);
     this._updateGrowth(dtReal);
     this.fx.update(dtReal, focus, weather, this.sky.night, dist, this.sky.clear);
     this._updateCars(Math.min(dtReal, 0.1), visitors);

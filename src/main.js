@@ -17,6 +17,7 @@ import { heightAt, pickTerrain } from './world/terrain.js';
 import { Highlighter } from './highlight.js';
 import { DrawTool } from './draw.js';
 import { PlaceTool } from './place.js';
+import { ClearTool } from './clear.js';
 import { SkiRun } from './ski.js';
 import { Extras } from './extras.js';
 
@@ -38,10 +39,13 @@ function start() {
   const hl = new Highlighter(renderer, scene, camera, [world.sky.sun, world.sky.hemi]);
   const draw = new DrawTool(game, rig, camera, canvas, hud);
   const place = new PlaceTool(game, rig, camera, canvas, hud);
+  const axe = new ClearTool(game, rig, camera, canvas, hud);
   const ski = new SkiRun(game, rig, camera, hud);
   const extras = new Extras(game, hud);
   const hazards = new Hazards(game, hud);
-  Object.assign(hud, { hl, draw, place, ski, extras, hazards });
+  Object.assign(hud, { hl, draw, place, axe, ski, extras, hazards });
+  let lastFall = 0;
+  world.onTreeFall = () => { const t = performance.now(); if (t - lastFall > 90) { lastFall = t; sfx('timber'); rig.shake = Math.max(rig.shake, 0.12); } };
 
   let lowDpr = 1;
   function applyQuality() {
@@ -115,7 +119,13 @@ function start() {
     if (h.kind === 'yeti') extras.hitYeti();
     else if (h.kind === 'gift') { const g = extras.gifts.find((x) => x.m === h.id); if (g) extras.openGift(g); }
     else if (h.kind === 'visitor') { sfx('click'); hud.selectVisitor(h.id); }
-    else { sfx('click'); hud.select(h.kind, h.id); }
+    else {
+      // premier toucher : on ramasse les pièces · second : on ouvre
+      const ent = { plot: world.plots, lift: world.lifts, slope: world.slopes }[h.kind]?.[h.id];
+      if (ent && hud.grabTip(ent)) return;
+      sfx('click');
+      hud.select(h.kind, h.id);
+    }
   }
   rig.onTap = (x, y, type) => { hud.press = null; choose(pickAt(x, y, type !== 'mouse')); };
   let hoverEv = null;
@@ -128,7 +138,7 @@ function start() {
   });
   canvas.addEventListener('pointerleave', () => { hoverEv = null; hud.hover(null); });
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || draw.active || place.active || ski.active) return;
+    if (e.pointerType === 'mouse' || draw.active || place.active || axe.active || ski.active) return;
     pressAt = { x: e.clientX, y: e.clientY };
     const h = pickAt(e.clientX, e.clientY, true);
     hud.press = h && h.kind !== 'visitor' ? h : null;
@@ -138,7 +148,7 @@ function start() {
     hoverT += dt;
     if (hoverT < 0.05) return;
     hoverT = 0;
-    if (!hoverEv || draw.active || place.active || ski.active) return;
+    if (!hoverEv || draw.active || place.active || axe.active || ski.active) return;
     const h = pickAt(hoverEv.x, hoverEv.y, false);
     if (h) hud.hover(h.kind, h.id, hoverEv.x, hoverEv.y);
     else hud.hover(null);
@@ -166,13 +176,14 @@ function start() {
     game.update(dt);
     rig.update(dt);
     ski.update(dt, now / 1000);
-    extras.update(dt, !ski.active && !draw.active && !place.active);
+    extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active);
     place.update();
+    axe.update();
     hazards.update(dt);
     draw.update(dt, now / 1000);
     hoverTick(dt);
     world.update(dt * game.state.speed, dt, {
-      hour: game.hour, weather: game.state.weather, cam: camera.position, focus: rig.target, dist: ski.active ? 100 : rig.distance, visitors: game.sim.count, clear: draw.active || place.active || !!hud.mode || !!world.growing,
+      hour: game.hour, weather: game.state.weather, cam: camera.position, focus: rig.target, dist: ski.active ? 100 : rig.distance, visitors: game.sim.count, clear: draw.active || place.active || axe.active || !!hud.mode || !!world.growing,
     });
     game.sim.render();
     hud.update(dt);
@@ -248,7 +259,7 @@ function start() {
       camera.position.setFromSpherical(new THREE.Spherical(r, polar, az)).add(rig.target);
       adv(0.1);
     };
-    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place };
+    window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place, axe };
   }
 }
 

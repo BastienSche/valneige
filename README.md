@@ -55,10 +55,11 @@ Sans Xcode : `gh workflow run ios.yml`, puis `gh run download` récupère l'app 
 - `src/game.js` : économie, journée, rendement, options, vente, sauvegarde
 - `src/sim/` : visiteurs et files d'attente
 - `src/world/` : terrain (massifs qui poussent), nature, remontées, pistes, bâtiments, ciel, effets, `router.js` (descentes automatiques)
-- `src/draw.js` : tracé des pistes et remontées ; `src/place.js` : placement des bâtiments
+- `src/draw.js` : tracé des pistes et remontées (zones de pose vertes) ; `src/place.js` : placement des bâtiments ; `src/clear.js` : défrichage de la forêt, parcelle par parcelle
+- `src/world/ways.js` : chemins automatiques de chaque établissement à la rue, suivis par les visiteurs
 - `src/ski.js` : mode « je skie » ; `src/hazards.js` : avalanches et volcan ; `src/extras.js` : cadeaux, Yéti
 - `src/touch.js` : gestes de la caméra (glisser, pincer, tourner, incliner) ; `src/world/batch.js` : fusion des objets fixes pour alléger le rendu
 - `src/native.js` : iPhone, Capacitor ou Expo (vibrations, sauvegarde durable, pause) ; `src/audio.js` : sons et musique
-- `src/saves.js` : copies de secours et transfert de partie ; `src/skills.js` : gains des compétences
+- `src/saves.js` : copies de secours, réparation et transfert de partie ; `src/journal.js` : journal des anomalies ; `src/skills.js` : gains des compétences
 - `src/ui/hud.js`, `src/ui/build.js` (menu Construire), `src/ui/menus.js`, `src/style.css` : interface
 - `design/` : icône et écran de lancement (SVG)

@@ -42,6 +42,7 @@ export class Nature {
   constructor(scene) {
     this.scene = scene;
     this.trees = [];
+    this.stumps = [];
     this.blockers = []; // fonctions (x,z)=>bool pour zones interdites
   }
 
@@ -159,6 +160,44 @@ export class Nature {
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
   }
 
+  /** abattage : les arbres tombent un à un, il reste des souches */
+  cut(test, instant) {
+    const dir = Math.random() * 6.28;
+    for (const it of this.trees) {
+      if (it.hidden || !test(it.x, it.z)) continue;
+      it.hidden = true;
+      it.anim = 1;
+      if (instant) this._setMatrix(it, 0);
+      else it.fall = { t: -0.15 - Math.random() * 1.9, a: dir + (Math.random() - 0.5) * 1.1 };
+      if (this.stumps.length < 500 && it.ry % 1 < 0.45) this.stumps.push([it.x, it.y, it.z, 0.6 + it.s * 0.25, it.ry]);
+    }
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const r of this.rocks) if (!r.gone && test(r.x, r.z)) { r.gone = true; r.mesh.setMatrixAt(r.index, zero); r.mesh.instanceMatrix.needsUpdate = true; }
+    for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    this._stumpMesh();
+  }
+  dropStumps(test) {
+    const n = this.stumps.length;
+    this.stumps = this.stumps.filter((s) => !test(s[0], s[2]));
+    if (this.stumps.length !== n) this._stumpMesh();
+  }
+  _stumpMesh() {
+    if (this.sm) { this.scene.remove(this.sm); this.sm.dispose(); this.sm = null; }
+    if (!this.stumps.length) return;
+    if (!this.sgeo) {
+      const cb = new ColorBuilder();
+      cb.cyl(0.36, 0.46, 0.55, 6, '#6b4529', 0, 0.2, 0);
+      cb.cyl(0.34, 0.34, 0.06, 6, '#d9ab74', 0, 0.5, 0);
+      this.sgeo = cb.build();
+    }
+    this.sm = new THREE.InstancedMesh(this.sgeo, this.mat, this.stumps.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    this.stumps.forEach(([x, , z, s, r], i) => this.sm.setMatrixAt(i, m4.compose(new THREE.Vector3(x, heightAt(x, z), z), q.setFromAxisAngle(up, r), new THREE.Vector3(s, s, s))));
+    this.sm.receiveShadow = true;
+    this.sm.computeBoundingSphere();
+    this.scene.add(this.sm);
+  }
+
   /** forêt et rochers d'un massif sorti de terre */
   plant(M, inside, corridors, seed, instant) {
     const noise = new Noise(77);
@@ -216,6 +255,15 @@ export class Nature {
     for (const m of touched) m.instanceMatrix.needsUpdate = true;
   }
 
+  /** arbre penché de « a » vers la direction dir */
+  _tilt(it, dir, a, k) {
+    const m4 = this._m4 || (this._m4 = new THREE.Matrix4());
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(dir), 0, -Math.sin(dir)), a).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ry));
+    const s = it.s * k;
+    m4.compose(new THREE.Vector3(it.x, it.y - 0.3 + 0.5 * Math.sin(a), it.z), q, new THREE.Vector3(s, s * (0.9 + (it.v ? 0.25 : 0)), s));
+    it.mesh.setMatrixAt(it.index, m4);
+  }
+
   _setMatrix(it, s) {
     const m4 = this._m4 || (this._m4 = new THREE.Matrix4());
     const q = this._q || (this._q = new THREE.Quaternion());
@@ -239,7 +287,20 @@ export class Nature {
   update(dt) {
     let dirty = false;
     for (const it of this.trees) {
-      if (it.hidden && it.anim < 1) {
+      if (it.fall) {
+        const f = it.fall;
+        f.t += dt;
+        if (f.t < 0) continue;
+        dirty = true;
+        const k = f.t / 0.85;
+        if (k < 1) this._tilt(it, f.a, 1.5 * k * k * k, 1);
+        else {
+          if (!f.hit) { f.hit = true; this.onFall?.(it.x + Math.sin(f.a) * 4 * it.s, it.y, it.z + Math.cos(f.a) * 4 * it.s); }
+          const s = clamp((f.t - 1.7) / 0.5, 0, 1);
+          this._tilt(it, f.a, 1.5 - 0.08 * Math.max(0, Math.sin((f.t - 0.85) * 9)) * Math.exp(-(f.t - 0.85) * 5), 1 - s * s);
+          if (s >= 1) { it.fall = null; this._setMatrix(it, 0); }
+        }
+      } else if (it.hidden && it.anim < 1) {
         it.anim = Math.min(1, it.anim + dt * 1.6);
         const k = clamp((it.anim - 0.2) / 0.8, 0, 1);
         this._setMatrix(it, it.s * (1 - k * k));

@@ -108,6 +108,8 @@ export function sfx(name, n = 0) {
   else if (name === 'hover') tone(700, t, 0.03, { type: 'sine', vol: 0.025 });
   else if (name === 'roar') { tone(130, t, 0.9, { type: 'sawtooth', vol: 0.2, to: 58 }); tone(95, t + 0.05, 1.0, { type: 'square', vol: 0.08, to: 50 }); }
   else if (name === 'quake') { noise(t, 5.2, 0.3, 190); noise(t + 0.3, 4.4, 0.12, 700); tone(46, t, 5, { type: 'sawtooth', vol: 0.16, to: 30 }); [0.9, 1.8, 2.8, 3.7].forEach((d) => tone(70, t + d, 0.8, { vol: 0.2, to: 28 })); }
+  else if (name === 'chop') [0, 0.16, 0.32].forEach((d) => { noise(t + d, 0.09, 0.16, 2400); tone(210, t + d, 0.1, { type: 'square', vol: 0.09, to: 90 }); });
+  else if (name === 'timber') { noise(t, 0.32, 0.1, 620); tone(120, t, 0.22, { vol: 0.14, to: 46 }); }
   else if (name === 'boom') { noise(t, 0.7, 0.16, 500); tone(90, t, 0.5, { vol: 0.2, to: 38 }); }
   else if (name === 'level') [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, t + i * 0.11, 0.4, { type: 'square', vol: 0.075 }));
   else if (name === 'click') tone(520, t, 0.06, { type: 'triangle', vol: 0.09 });

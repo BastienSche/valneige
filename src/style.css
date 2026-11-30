@@ -737,3 +737,11 @@ button { -webkit-user-select: none; user-select: none; }
   .modal .panel.report { max-width: 620px; }
   .report .cells { grid-template-columns: 1fr 1fr 1fr; }
 }
+
+/* ───── défrichage ───── */
+.dtag.cut { background: linear-gradient(#ffe9b8, #ffc256); font-size: 12.5px; padding: 2px 8px; }
+.dtag.cut.on { background: linear-gradient(#7df0a4, #2fc46a); color: #06331a; font-size: 15px; }
+.lg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.lg i { width: 12px; height: 12px; border-radius: 4px; background: #00d45a; border: 2px solid var(--edge); margin-left: 5px; }
+.lg i.y { background: #ffe600; }
+.lg i.r { background: #ff5050; }

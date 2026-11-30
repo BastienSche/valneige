@@ -1,24 +1,29 @@
 import * as THREE from 'three';
 import { BUILDINGS, PLOTS, DISTRICTS, footBox, STREET_Z, GAPS_X, ALLEYS } from './config.js';
 import { pickTerrain, heightAt } from './world/terrain.js';
+import { GroundPath, ribbonGeometry } from './world/paths.js';
+import { tilesFor, tileRect, freeTiles, clearQuote } from './clear.js';
 import { buildModel } from './world/buildings.js';
 import { fmtMoney, clamp } from './util.js';
 import { sfx } from './audio.js';
 
 const OK = new THREE.Color('#39e07a'), NO = new THREE.Color('#ff4b4b');
 const HOLO = new THREE.MeshBasicMaterial({ color: '#39c6ff', transparent: true, opacity: 0.5, depthWrite: false });
+const WAY = new THREE.MeshBasicMaterial({ color: '#ffe27a', transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false });
 
+const OUT = 'Hors de la ville';
 /** raison du refus, ou null si l'emplacement convient */
-export function placeError(game, type, x, z, rot, ignore = null) {
+export function placeError(game, type, x, z, rot, ignore = null, anywhere = false) {
   const F = footBox(type, rot);
   const x0 = x + F[0], x1 = x + F[1], z0 = z + F[2], z1 = z + F[3];
   const deco = BUILDINGS[type].kind === 'deco';
   const inside = (px, pz) => game.townRects().some(([a, b, c, e]) => px >= a && px <= c && pz >= b && pz <= e);
-  for (const [px, pz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) if (!inside(px, pz)) return 'Hors de la ville';
+  if (!anywhere) for (let p = 0; p <= 4; p++) for (let q = 0; q <= 4; q++) if (!inside(x0 + ((x1 - x0) * p) / 4, z0 + ((z1 - z0) * q) / 4)) return OUT;
   const hit = (a, b, c, e) => x0 < c && x1 > a && z0 < e && z1 > b;
   const pad = deco ? 0.3 : 1;
   if (hit(-170, STREET_Z - 5.6 - pad, 460, STREET_Z + 5.6 + pad)) return 'Sur la rue';
-  for (const id in DISTRICTS) if (game.state.districts[id]) for (const s of DISTRICTS[id].streets) if (hit(s[0] - 4, s[1] - 4, s[2] + 4, s[3] + 4)) return 'Sur la rue';
+  // les rues des quartiers sont réservées, même avant leur achat
+  for (const id in DISTRICTS) for (const s of DISTRICTS[id].streets) if (hit(s[0] - 4, s[1] - 4, s[2] + 4, s[3] + 4)) return game.state.districts[id] ? 'Sur la rue' : 'Réservé à une future rue';
   if (!deco) {
     for (const a of ALLEYS) if (hit(a - 2.2, STREET_Z, a + 2.2, 108)) return 'Laisse passer les piétons';
     for (const g of GAPS_X) if (z0 < 62 && hit(g - 2.2, 44, g + 2.2, 62)) return 'Passage vers les pistes';
@@ -57,6 +62,7 @@ export class PlaceTool {
     this.back = this.hud.keepNav();
     this.stop();
     this.hud.draw?.stop();
+    this.hud.axe?.stop();
     this.hud.closeSheet();
     this.type = type;
     this.id = id;
@@ -80,8 +86,9 @@ export class PlaceTool {
     this.rig.drawing = true;
     if (this.hud.land) this.rig.shiftXTo = 0.2;
     this.rig.follow = null;
-    if (e?.group) e.group.visible = false;
+    if (e?.group) { e.group.visible = false; this.g.world.batch.touch(); }
     if (!id && (!at || placeError(this.g, type, this.x, this.z, this.rot))) this._nearest();
+    this.g.world.ways.map(this.g, id);
     this._scene();
     this.rig.flyTo(new THREE.Vector3(this.x, 4, this.z + 4), window.innerHeight > window.innerWidth ? 120 : 92, { az: 0.02, polar: 0.62, time: 0.9 });
     this._ui();
@@ -104,7 +111,8 @@ export class PlaceTool {
   stop(keep = false) {
     if (!this.mode) return;
     const e = this.id ? this.g.world.plots[this.id] : null;
-    if (e?.group && !keep) e.group.visible = true;
+    if (e?.group && !keep) { e.group.visible = true; this.g.world.batch.touch(); }
+    this.way = null;
     this.mode = null;
     const c = this.rig.c;
     c.touches.ONE = this._old.one;
@@ -140,6 +148,12 @@ export class PlaceTool {
       const m = add(new THREE.PlaneGeometry(c - a, d - b).rotateX(-Math.PI / 2), '#39c6ff', 0.1, 0);
       m.position.set((a + c) / 2, 0.5, (b + d) / 2);
     }
+    // forêt que l'on pourrait couper
+    for (const k of freeTiles(this.g)) {
+      const [a, b, c, d] = tileRect(k);
+      const m = add(new THREE.PlaneGeometry(c - a - 1.4, d - b - 1.4).rotateX(-Math.PI / 2), '#ffb02e', 0.12, 0);
+      m.position.set((a + c) / 2, heightAt((a + c) / 2, (b + d) / 2) + 0.6, (b + d) / 2);
+    }
     // emprises déjà prises
     for (const p of PLOTS) {
       if (!this.g.state.plots[p.id] || p.mountain || p.id === this.id) continue;
@@ -153,6 +167,7 @@ export class PlaceTool {
     const m = buildModel(this.type, lvl, 0);
     m.group.traverse((o) => { if (o.isMesh) { o.material = HOLO; o.castShadow = o.receiveShadow = false; o.renderOrder = 16; } });
     this.ghost = m.group;
+    this.door = m.door;
     this.group.add(this.ghost);
     // flèche vers l'entrée
     this.arrow = add(new THREE.ConeGeometry(1.3, 3, 3).rotateX(Math.PI / 2), '#ffffff', 0.9, 0, 17);
@@ -180,14 +195,42 @@ export class PlaceTool {
     const d = footBox(this.type)[3] + 2.4;
     this.arrow.position.set(this.x + Math.sin(this.rot) * d, y + 1.2, this.z + Math.cos(this.rot) * d);
     this.arrow.rotation.y = this.rot;
+    // parcelles à couper pour bâtir ici
+    this.need = null;
+    if (this.err === OUT) {
+      const F = footBox(this.type, this.rot);
+      const other = placeError(this.g, this.type, this.x, this.z, this.rot, this.id, true);
+      const t = other ? null : tilesFor(this.g, this.x + F[0], this.z + F[2], this.x + F[1], this.z + F[3]);
+      if (other) this.err = other;
+      if (t?.length) this.need = { keys: t, ...clearQuote(this.g, t) };
+    }
+    this._preview();
     this._stat();
+  }
+
+  /** aperçu du chemin qui reliera l'établissement à la rue */
+  _preview() {
+    if (this.way) { this.group.remove(this.way); this.way.geometry.dispose(); this.way = null; }
+    if (this.err || BUILDINGS[this.type].kind === 'deco') return;
+    const c = Math.cos(this.rot), s = Math.sin(this.rot), [lx, lz] = this.door;
+    const t = this.g.world.ways.trace(this.type, this.x + lx * c + lz * s, this.z - lx * s + lz * c, this.x, this.z, this.rot);
+    if (!t?.pts) return;
+    const P = t.pts.length < 3 ? [t.pts[0], [(t.pts[0][0] + t.pts[1][0]) / 2, (t.pts[0][1] + t.pts[1][1]) / 2], t.pts[1]] : t.pts;
+    this.way = new THREE.Mesh(ribbonGeometry(new GroundPath(P, 2), 2.2, { across: 1, yOff: 0.5 }), WAY);
+    this.way.renderOrder = 15;
+    this.group.add(this.way);
   }
 
   _stat() {
     const h = this.el.querySelector('.dhint'), b = this.el.querySelector('[data-a=ok]');
     if (!h || !b) return;
-    h.textContent = this.err ? '⛔ ' + this.err : this.mode === 'move' ? 'Glisse pour déplacer' : 'Glisse pour choisir l’endroit';
-    h.classList.toggle('bad', !!this.err);
+    h.textContent = this.need ? `🌲 Forêt : ${this.need.trees} arbre${this.need.trees > 1 ? 's' : ''} à couper` : this.err ? '⛔ ' + this.err : this.mode === 'move' ? 'Glisse pour déplacer' : 'Glisse pour choisir l’endroit';
+    h.classList.toggle('bad', !!this.err && !this.need);
+    if (this.need) {
+      b.textContent = `🪓 Défricher ici · ${fmtMoney(this.need.cost)}`;
+      b.disabled = this.g.state.money < this.need.cost;
+      return;
+    }
     const poor = this.g.state.money < this.cost;
     b.textContent = this.mode === 'move' ? '✔ Poser ici' : `✔ Construire · ${fmtMoney(this.cost)}`;
     b.disabled = !!this.err || poor;
@@ -204,6 +247,16 @@ export class PlaceTool {
   }
 
   ok() {
+    if (this.need) {
+      if (!this.g.clearTiles(this.need.keys)) return;
+      this.g.world.ways.map(this.g, this.id);
+      this.group.traverse((o) => o.geometry?.dispose());
+      this.group.clear();
+      this.way = null;
+      this._scene();
+      this._move();
+      return;
+    }
     if (this.err) return;
     const { type, id, x, z, rot, mode } = this;
     if (mode === 'move') { this.stop(true); this.g.moveBuilding(id, x, z, rot); return; }

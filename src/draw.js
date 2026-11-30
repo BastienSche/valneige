@@ -27,6 +27,9 @@ export class DrawTool {
     canvas.addEventListener('pointermove', (e) => this._move(e));
     for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, (e) => this._up(e, ev));
     this.ptrs = new Set();
+    // zones où la remontée peut être posée
+    this.zone = new THREE.Group();
+    game.world.scene.add(this.zone);
   }
 
   get active() { return !!this.mode; }
@@ -64,7 +67,83 @@ export class DrawTool {
     if (ar && MASSIFS[ar].hub) this._viewArea(ar);
     else this._view(new THREE.Vector3(0, 30, -50), 360);
     this._hubMarks();
+    this._zones();
     this._ui();
+  }
+
+  // ────────── zones de pose ──────────
+  /** étendues où l'on peut construire : [x0, x1, z0, z1] */
+  _regions() {
+    const out = [[-192, 192, -262, 52]];
+    for (const id in this.g.world.massifs) out.push(...MASSIFS[id].areas);
+    return out;
+  }
+
+  /** vert : on peut poser ici · rouge : proche, mais refusé */
+  _zones() {
+    const W = this.g.world, top = !!this.a && !this.b;
+    this._wipeZones();
+    if (this.a && this.b) return;
+    const st = 6, pos = [], col = [], seen = new Set();
+    const OKC = new THREE.Color('#00d45a'), BEST = new THREE.Color('#ffe600'), NOC = new THREE.Color('#ff2a2a');
+    const c = new THREE.Color();
+    const K = LIFT_KITS[this.type];
+    // départ : bords de pistes proches, repérés une fois pour toutes
+    let edge = null;
+    if (!top) {
+      edge = new Set();
+      for (const s of Object.values(W.slopes)) {
+        if (!s.built) continue;
+        const r = s.def.width / 2 + 16;
+        for (let i = 0; i < s.path.n; i += 2) {
+          if (s.path.cum[i] < 16 || s.path.cum[i] > s.length - 22) continue;
+          const i0 = Math.floor((s.path.x[i] - r) / st), i1 = Math.ceil((s.path.x[i] + r) / st), j0 = Math.floor((s.path.z[i] - r) / st), j1 = Math.ceil((s.path.z[i] + r) / st);
+          for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) edge.add(a * 4096 + b);
+        }
+      }
+    }
+    const lifts = Object.values(W.lifts).filter((l) => l.built);
+    const P = new THREE.Vector3();
+    // renvoie 0..1 (qualité) si possible, -1 si refusé tout près, null si hors sujet
+    const test = (a, b, x, z) => {
+      if (top) {
+        const len = Math.hypot(x - this.a.x, z - this.a.z);
+        if (len > K.max * 1.18 || z > -6 || !W.inDomain(x, z)) return null;
+        const up = heightAt(x, z) - this.a.y;
+        if (len > K.max || len < 34 || up < 7) return -1;
+        return clamp(up / (K.max * 0.42), 0, 1);
+      }
+      const front = z >= 2 && z <= 50 && x > -175 && x < 190;
+      if (!front && !edge.has(a * 4096 + b) && !lifts.some((l) => Math.hypot(l.top.x - x, l.top.z - z) < (l.def.massif ? 62 : 34))) return null;
+      P.set(x, 0, z);
+      return this._snapBase(P).err ? -1 : front ? 0.5 : 0.25;
+    };
+    for (const [x0, x1, z0, z1] of this._regions()) {
+      for (let a = Math.floor(x0 / st); a * st < x1; a++) for (let b = Math.floor(z0 / st); b * st < z1; b++) {
+        const key = a * 4096 + b;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const x = (a + 0.5) * st, z = (b + 0.5) * st;
+        const q = test(a, b, x, z);
+        if (q === null) continue;
+        if (q < 0) c.copy(NOC); else c.copy(OKC).lerp(BEST, top ? q : 0);
+        const h = st * 0.46, y = [[-h, -h], [h, -h], [-h, h], [h, h]].map(([u, v]) => [x + u, heightAt(x + u, z + v) + 0.9, z + v]);
+        for (const k of [0, 2, 1, 1, 2, 3]) { pos.push(...y[k]); col.push(c.r, c.g, c.b, q < 0 ? 0.36 : 0.6); }
+      }
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
+    m.renderOrder = 12;
+    this.zone.add(m);
+    this.zoneMat = m.material;
+  }
+  _wipeZones() {
+    for (const m of this.zone.children) { m.geometry.dispose(); m.material.dispose(); }
+    this.zone.clear();
+    this.zoneMat = null;
   }
 
   _view(t, d) {
@@ -110,9 +189,8 @@ export class DrawTool {
     for (const l of Object.values(this.g.world.lifts)) {
       if (!l.built) continue;
       const hub = !!l.def.massif;
-      mark(new THREE.RingGeometry(hub ? 16 : 10, hub ? 42 : 25, 40).rotateX(-Math.PI / 2), l.top.x, l.top.y + 2.2, l.top.z);
+      mark(new THREE.RingGeometry(hub ? 40 : 23, hub ? 42 : 25, 40).rotateX(-Math.PI / 2), l.top.x, l.top.y + 2.2, l.top.z, 0.9);
     }
-    for (const s of Object.values(this.g.world.slopes)) if (s.built) mark(ribbonGeometry(s.path, s.def.width + 8, { across: 2, yOff: 0.8 }), 0, 0, 0, 0.16);
   }
 
   /** annule et revient au menu d'où l'on vient */
@@ -126,6 +204,7 @@ export class DrawTool {
     this.back = this.hud.keepNav();
     if (this.mode) this.stop();
     this.hud.place?.stop();
+    this.hud.axe?.stop();
     this.hud.closeSheet();
     this.mode = mode;
     this.hud.setHidden(true);
@@ -157,6 +236,7 @@ export class DrawTool {
     this.el.style.display = 'none';
     this.hud.setHidden(false);
     this._clearGroup();
+    this._wipeZones();
     this.tags.innerHTML = '';
     this.rings = [];
     this.mesh = null;
@@ -446,17 +526,20 @@ export class DrawTool {
   _liftTap(e) {
     const p = this._pick(e);
     if (!p) return;
-    if (!this.a || (this.a && this.b)) {
+    if (!this.a) {
       const r = this._snapBase(p);
       if (r.err) { this._hint('⛔ ' + r.err, true); return; }
       Object.assign(this, { a: r.b, from: r.from, at: r.at, b: null });
       sfx('click');
     } else {
-      if (p.z > -6 || !this.g.world.inDomain(p.x, p.z)) { this._hint(p.z > -6 ? 'Touche un sommet plus haut sur la montagne' : '⛔ Hors de ton domaine', true); return; }
+      const q = this.g.liftQuote(this.type, this.a, p);
+      const why = p.z > -6 ? 'Touche un sommet plus haut sur la montagne' : !this.g.world.inDomain(p.x, p.z) ? '⛔ Hors de ton domaine' : q.err ? `⛔ ${q.err} : reste dans le vert` : null;
+      if (why) { this._hint(why, true); return; }
       this.b = p;
       sfx('click');
     }
     this._liftPreview(this.b || null);
+    this._zones();
     this._ui();
   }
 
@@ -525,7 +608,7 @@ export class DrawTool {
     const h = this.el.querySelector('.dhint');
     if (!h || !this.mode) return;
     h.textContent = this.mode === 'lift'
-      ? !this.a ? '1. Touche un départ bleu 🔵' : !this.b ? '2. Touche le sommet à desservir' : this.lq?.err ? '⛔ ' + this.lq.err : 'Prêt à construire !'
+      ? !this.a ? '1. Le départ : touche une zone verte 🟢' : !this.b ? '2. L’arrivée : touche une zone verte 🟢' : this.lq?.err ? '⛔ ' + this.lq.err : 'Prêt à construire !'
       : !this.pts.length ? 'Glisse d’un sommet ⛳ vers le bas' : this.finished ? 'Belle trace !' : 'Continue jusqu’à la ligne d’arrivée 🏁';
   }
 
@@ -548,8 +631,8 @@ export class DrawTool {
         <div class="dbot"><div class="dstat num"></div>
           <div class="dstyles">${Object.entries(LIFT_KITS).map(([k, s]) => `<button data-t="${k}" class="${k === this.type ? 'on' : ''}">${s.icon}<small>${s.label}</small></button>`).join('')}</div>
           <div class="drow"><button class="gbtn blue" data-a="undo" ${this.a ? '' : 'disabled'}>↩︎</button><button class="gbtn green grow num" data-a="build" ${this.b && !this.lq?.err ? '' : 'disabled'}></button></div></div>`;
-      el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.type = b.dataset.t; this._liftPreview(this.b); this._ui(); }));
-      el.querySelector('[data-a=undo]').addEventListener('click', () => { if (this.b) this.b = null; else this.a = null; this._liftPreview(null); this._ui(); });
+      el.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.type = b.dataset.t; this._liftPreview(this.b); this._zones(); this._ui(); }));
+      el.querySelector('[data-a=undo]').addEventListener('click', () => { if (this.b) this.b = null; else this.a = null; this.lq = null; this._liftPreview(null); this._zones(); this._ui(); });
       el.querySelector('[data-a=build]').addEventListener('click', () => this.buildLift());
     }
     el.querySelectorAll('[data-ar]').forEach((b) => b.addEventListener('click', () => { sfx('click'); this._viewArea(b.dataset.ar); }));
@@ -570,7 +653,7 @@ export class DrawTool {
       if (b) { b.textContent = `Ouvrir la piste · ${fmtMoney(q.cost)}`; b.disabled = money < q.cost; }
     } else {
       const q = this.lq;
-      if (!this.a || !q) { s.innerHTML = `<span>${LIFT_KITS[this.type].label} : jusqu’à ${LIFT_KITS[this.type].max * 6} m</span><span>💖 +${lv(LIFT_KITS[this.type].appeal, 1)}</span>`; }
+      if (!this.a || !q) { s.innerHTML = `<span>${LIFT_KITS[this.type].label} : ${LIFT_KITS[this.type].max * 6} m max</span><span class="lg"><i></i>possible${this.a ? '<i class="y"></i>haut' : ''}<i class="r"></i>refusé</span>`; }
       else s.innerHTML = `<span>${Math.round(q.len * 6)} m</span><span>↗ ${Math.round(q.drop * 5)} m</span><span>💖 +${lv(LIFT_KITS[this.type].appeal, 1)}</span><b class="${money < q.cost || q.err ? 'badc' : ''}">${fmtMoney(q.cost)}</b>`;
       const b = this.el.querySelector('[data-a=build]');
       if (b) { b.textContent = this.b ? `Construire · ${fmtMoney(q.cost)}` : 'Construire'; b.disabled = !this.b || !!q?.err || money < (q?.cost || 0); }
@@ -583,6 +666,7 @@ export class DrawTool {
       const m = this.el.querySelector('[data-money]'), t = fmtMoney(this.g.state.money);
       if (m && m.textContent !== t) m.textContent = t;
     }
+    if (this.zoneMat) this.zoneMat.opacity = 0.8 + Math.sin(time * 3.2) * 0.2;
     if (!this.mode || !this.rings) return;
     const v = this._v || (this._v = new THREE.Vector3());
     for (const r of this.rings) {
