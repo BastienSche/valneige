@@ -45,6 +45,8 @@ const METHODS = {
     sub.innerHTML = '';
     body.innerHTML = '';
     this.live = null;
+    this.sheet.dataset.tb = tab !== 'massif' && this.bview === 'mine' ? 'mine' : tab;
+    body.classList.toggle('one', tab === 'village' && this.bview === 'new' && this.bcat !== 'all');
     if (tab === 'massif') { this._fillMassifs(); return; }
     const mine = this._mine(tab).filter((i) => i.def.kind !== 'deco');
     const ups = mine.filter((i) => i.upCost != null && i.upCost <= g.state.money).length;
@@ -366,7 +368,7 @@ const METHODS = {
         const link = i.reqOk && !i.full ? combosFor(g, i.type)[0] : null;
         const tags = [`💖 +${d.appeal[0]}`, d.capacity && `${d.kind === 'lodging' ? '🛏️' : '🅿️'} ${d.capacity[0]}`, d.slots && `👥 ${d.slots[0]}`, d.price && `💶 ${fmtShort(d.price[0])}`].filter(Boolean);
         c.innerHTML = `<span class="ico">${i.icon}${i.count ? `<em class="num">${i.count}</em>` : ''}</span>
-          <span class="txt"><b>${esc(i.name)}${d.own ? '<em class="adv uni">✨ Unique</em>' : hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗 ${esc(link.name)}</span>` : ''}</span>` : ''}</span>
+          <span class="txt"><b>${esc(i.name)}${d.own ? '<em class="adv uni">✨ Unique</em>' : hot.has(i.type) ? '<em class="adv">🎯 Conseillé</em>' : ''}</b><p>${esc(i.reqOk ? i.desc : '🔒 Nécessite : ' + need)}</p>${i.reqOk ? `<span class="tags num">${tags.map((t) => `<span class="tag">${t}</span>`).join('')}${link ? `<span class="tag lk">🔗<u> ${esc(link.name)}</u></span>` : ''}</span>` : ''}</span>
           ${i.full ? '<span class="price done">Complet</span>' : i.reqOk ? `<button class="price num" data-cost="${i.cost}">${i.count ? '＋ ' : ''}${i.cost ? fmtShort(i.cost) : 'Gratuit'}<small>${i.count ? 'Un de plus' : 'Construire'}</small></button>` : `<span class="price no lk">🔒<small>${esc(lockTag(need))}</small></span>`}
           ${i.reqOk ? `<div class="prog num"><i><i style="width:${Math.min(100, (i.count / i.limit.n) * 100)}%"></i></i><b>${i.count} / ${i.limit.n}</b><small>${i.full ? (i.limit.next ? '🔓 +1 avec ' + esc(i.limit.next) : 'Maximum atteint') : i.limit.n < i.limit.max && i.limit.next ? 'jusqu’à ' + i.limit.max : ''}</small></div>` : ''}
           ${ids.length ? this._pills(ids.map((id, k) => { const n = g.info('plot', id), f = g.facilities[id]; return d.kind === 'deco' ? { id, t: `n° ${k + 1}` } : { id, t: lvl(n.level), s: f?.today.revenue ? fmtShort(f.today.revenue) : '', up: n.upCost != null && n.upCost <= S.money }; })) : ''}`;

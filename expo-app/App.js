@@ -87,6 +87,14 @@ export default function App() {
     queue.current = queue.current.then(() => handle(m)).catch(() => {});
   };
 
+  // le jeu se joue couché, même si la rotation du téléphone est verrouillée
+  useEffect(() => {
+    try {
+      const so = require('expo-screen-orientation');
+      so.lockAsync(so.OrientationLock.LANDSCAPE).catch(() => {});
+    } catch { /* module absent : app.json suffit */ }
+  }, []);
+
   return (
     <View style={styles.fill}>
       <StatusBar hidden />

@@ -45,8 +45,8 @@ export function fmtMoney(n) {
   if (a >= 1e15) s = sig(a / 1e15) + ' P€';
   else if (a >= 1e12) s = sig(a / 1e12) + ' T€';
   else if (a >= 1e9) s = sig(a / 1e9) + ' Md€';
-  else if (a >= 1e6) s = sig(a / 1e6) + ' M€';
-  else if (a >= 1e5) s = (a / 1e3).toFixed(1).replace('.0', '').replace('.', ',') + ' k€';
+  else if (a >= 999950) s = sig(a / 1e6) + ' M€';
+  else if (a >= 1e5 && a < 999950) s = (a / 1e3).toFixed(1).replace('.0', '').replace('.', ',') + ' k€';
   else s = Math.round(a).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' €';
   return (neg ? '-' : '') + s;
 }
@@ -54,7 +54,7 @@ export function fmtMoney(n) {
 /** montant court pour les petits espaces */
 export function fmtShort(n) {
   const a = Math.abs(n);
-  return a >= 1e4 && a < 1e6 ? `${n < 0 ? '-' : ''}${Math.round(a / 1e3)} k€` : fmtMoney(n);
+  return a >= 1e4 && a < 999500 ? `${n < 0 ? '-' : ''}${Math.round(a / 1e3)} k€` : fmtMoney(n);
 }
 
 export function fmtTime(minutes) {

@@ -700,7 +700,7 @@ export class HUD {
   _shift() {
     const b = this.sheet.getBoundingClientRect();
     this.rig.shiftTo = this.h > this.w ? Math.min(0.34, (b.height / this.h) * 0.46) : 0;
-    this.rig.shiftXTo = this.land ? Math.min(0.3, (b.width / this.w) * 0.5) : 0;
+    this.rig.shiftXTo = this.land ? Math.min(0.3, (b.width / this.w) * 0.5) * (b.width > this.w * 0.9 ? 0 : b.width > this.w * 0.62 ? 0.4 : 1) : 0;
   }
 
   _reopen(p) {
@@ -736,6 +736,7 @@ export class HUD {
     this.sheet.classList.add('open');
     this.sheet.classList.toggle('night', mode === 'talents');
     this.sheet.classList.toggle('tall', mode === 'map');
+    this.sheet.dataset.m = mode || '';
     if (this.navStack?.length) {
       const b = el('back', '', 'button');
       b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>';
@@ -794,7 +795,7 @@ export class HUD {
   /** fiche sans onglets qui dépasse à peine : on la réduit d'un bloc (les vraies listes, elles, défilent) */
   _fitPlain() {
     const b = this.sheet.querySelector('.body');
-    if (!b || !b.clientHeight) return;
+    if (!b || !b.clientHeight || ['build', 'advice', 'talents'].includes(this.mode)) return;
     const k = b.scrollHeight / b.clientHeight;
     if (k > 1.004 && k < 1.3 && !b.querySelector('.fitw')) {
       const w = el('fitw');
@@ -944,7 +945,7 @@ export class HUD {
     const todo = OBJECTIVES.filter((o) => !done(o)), fini = OBJECTIVES.filter(done);
     const row = (o) => `<div class="card slim ${done(o) ? 'locked' : ''}"><span class="ico">${done(o) ? '✅' : '🎯'}</span><span class="txt"><b>${esc(o.text)}</b></span><span class="price num ${done(o) ? 'done' : ''}">+${fmtShort(o.reward)}</span></div>`;
     this._open(`<header><span class="ico">🎯</span><h2>Objectifs · ${S.objectives.length}/${OBJECTIVES.length}</h2><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > 6 ? `<p class="desc center">et ${todo.length - 6} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis">${this._questHtml()}</section><section data-tab="🔓 Niveaux">${this._unlockHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
+      <div class="body"><section data-tab="🎯 À faire">${todo.slice(0, this.land ? 10 : 6).map(row).join('') || '<p class="desc center">Bravo, tout est fait !</p>'}${todo.length > (this.land ? 10 : 6) ? `<p class="desc center">et ${todo.length - (this.land ? 10 : 6)} autres ensuite</p>` : ''}</section><section data-tab="🔥 Défis">${this._questHtml()}</section><section data-tab="🔓 Niveaux">${this._unlockHtml()}</section><section data-tab="✅ Réussis">${fini.map(row).join('') || '<p class="desc center">Rien pour l’instant.</p>'}</section></div>`, 'goals');
   }
 
   // ─── bilan ───
@@ -962,7 +963,7 @@ export class HUD {
         <div class="grid num"><div><b>${S.today.visitors}</b><small>Visiteurs auj.</small></div><div><b>${sat == null ? '–' : sat + ' %'}</b><small>Satisfaction</small></div><div><b>${S.today.refused}</b><small>Refusés (complet)</small></div></div>
         <div class="rankbox"><b>Niveau ${S.level} · ${g.rank()}</b><i class="meter wide"><i style="width:${clamp((S.xp / xpFor(S.level)) * 100, 0, 100)}%"></i></i><small>${Math.floor(S.xp)} / ${xpFor(S.level)} XP</small></div>`, `
         <div class="profit"><span>Aujourd’hui</span><b class="num ${tot - g.upkeep() >= 0 ? 'good' : 'badc'}">${fmtMoney(tot - g.upkeep())}</b></div>
-        <div class="box cells">${rev.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtShort(n)}</b></div>`).join('') || '<div class="kv"><span>Pas encore de recettes</span></div>'}<div class="kv"><span>🔧 Entretien à 19:00</span><b class="num badc">-${fmtShort(g.upkeep())}</b></div></div>`, this._campHtml(), `
+        <div class="box cells">${rev.map(([k, n]) => `<div class="kv"><span>${REV_LABEL[k] || k}</span><b class="num">${fmtShort(n)}</b></div>`).join('') || '<div class="kv"><span>Pas encore de recettes</span></div>'}<div class="kv"><span>🔧 Entretien (19 h)</span><b class="num badc">-${fmtShort(g.upkeep())}</b></div></div>`, this._campHtml(), `
         <div class="sec">Bénéfice des derniers jours</div>${this._chart()}
         <div class="box"><div class="kv"><span>Meilleur bénéfice</span><b class="num">${fmtMoney(S.totals.bestProfit)}</b></div><div class="kv"><span>Visiteurs en un jour</span><b class="num">${S.totals.bestVisitors}</b></div><div class="kv"><span>Visiteurs au total</span><b class="num">${S.totals.visitors}</b></div></div>`];
       let ch = false;

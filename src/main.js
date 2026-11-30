@@ -185,7 +185,10 @@ function start() {
     }
     return undefined;
   };
+  const upright = () => mobile && import.meta.env.PROD && innerHeight > innerWidth * 1.05;
   function frame(now) {
+    // téléphone debout : le jeu attend (écran « Tourne ton téléphone »)
+    if (upright()) { last = now; return; }
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     safe(() => game.update(dt));
@@ -279,6 +282,15 @@ function start() {
     window.__g = { game, world, rig, camera, scene, renderer, hud, frame, THREE, heightAt, adv, view, ski, draw, extras, hl, pickAt, hazards, meta, place, axe, edge };
   }
 }
+
+// mobile : horizontal seulement. Android peut tourner l'écran tout seul, une fois en plein écran.
+document.documentElement.classList.toggle('touch', mobile);
+document.getElementById('turn')?.addEventListener('click', async () => {
+  try {
+    await document.documentElement.requestFullscreen?.();
+    await screen.orientation?.lock?.('landscape');
+  } catch { /* iPhone : c'est au joueur de tourner */ }
+});
 
 // laisse l'écran de chargement s'afficher avant la construction du monde
 setTimeout(async () => {

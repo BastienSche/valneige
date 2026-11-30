@@ -54,7 +54,17 @@ export class DrawTool {
     for (const h of this.g.world.hubs()) this._hubGoal(h);
     const l = liftId && this.g.world.lifts[liftId]?.built ? this.g.world.lifts[liftId] : built.length === 1 ? built[0] : null;
     if (l) this._summit(l);
-    else { this._viewArea(this._area()); this._ui(); }
+    else { this._viewTops(built); this._ui(); }
+  }
+
+  /** montre tous les sommets d'où l'on peut partir */
+  _viewTops(list) {
+    const area = this._area();
+    const tops = list.filter((l) => !l.def.massif && l.top.z > -330);
+    if (area || tops.length < 2) { this._viewArea(area); return; }
+    const b = new THREE.Box3().setFromPoints(tops.map((l) => l.top)).expandByPoint(new THREE.Vector3(0, 0, 30)), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+    const a = window.innerWidth / window.innerHeight;
+    this._view(c, clamp(Math.max((s.x + 130) / Math.min(0.85, a * 0.5), s.z + s.y * 0.6 + 170), 330, 560));
   }
 
   _reset() {
@@ -986,7 +996,10 @@ export class DrawTool {
       v.copy(r.p).project(this.cam);
       const ok = show && !this.pts?.length && v.z < 1;
       r.tag.style.display = ok ? '' : 'none';
-      if (ok) r.tag.style.transform = `translate(${((v.x * 0.5 + 0.5) * window.innerWidth).toFixed(1)}px, ${((-v.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
+      if (!ok) continue;
+      // l'étiquette reste entière à l'écran, sous la barre du haut
+      const hw = (r.hw ||= r.tag.offsetWidth / 2 || 60) + 10, W = window.innerWidth;
+      r.tag.style.transform = `translate(${clamp((v.x * 0.5 + 0.5) * W, hw, Math.max(hw, W - hw)).toFixed(1)}px, ${Math.max(104, (-v.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
     }
   }
 }

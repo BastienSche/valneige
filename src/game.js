@@ -848,7 +848,7 @@ export class Game {
         const n = S.guests[id] || 0, beds = this.beds(id);
         rows.push(['Lits occupés', `${n} / ${beds}`], ['Remplissage hier', last ? pct(last.n / Math.max(1, beds)) : '–'], ['Nuits encaissées', fmtMoney(n * this.nightPrice(id))], ['Recettes hier', last ? fmtMoney(last.r) : '–'], ['Moyenne 7 jours', avg === null ? '–' : fmtMoney(avg)], ['Entretien / jour', fmtMoney(up)]);
       } else if (d.kind === 'parking') {
-        rows.push(['Visiteurs présents', `${this.sim.count} / ${this.capacity()}`], ['Refusés aujourd’hui', S.today.refused], ['Voitures aujourd’hui', this.park[id]?.n || 0], ['Parking payé auj.', fmtMoney(this.park[id]?.r || 0)], ['Entretien / jour', fmtMoney(up)]);
+        rows.push(['Présents', `${this.sim.count} / ${this.capacity()}`], ['Refusés aujourd’hui', S.today.refused], ['Voitures aujourd’hui', this.park[id]?.n || 0], ['Parking payé auj.', fmtMoney(this.park[id]?.r || 0)], ['Entretien / jour', fmtMoney(up)]);
       } else {
         rows.push(['Secours aujourd’hui', S.today.q?.rescue || 0], ['Temps de secours', `${Math.max(0.8, 2.6 - Math.min(5, e.level) * 0.25).toFixed(1).replace('.', ',')} s`], ['Entretien / jour', fmtMoney(up)]);
       }
@@ -858,14 +858,14 @@ export class Game {
       const tot = Object.values(W.lifts).reduce((a, x) => a + x.servedToday, 0);
       const est = tot ? (S.today.revenue.forfaits || 0) * (l.servedToday / tot) : 0;
       const max = l.throughput() * open * ((T_CLOSE - T_OPEN) * SEC_PER_MIN_DAY / 60);
-      rows.push(['Montées aujourd’hui', l.servedToday], ['Montées hier', last ? last.n : '–'], ['Débit maximum', `${Math.round(l.throughput())} / min`], ['Utilisation', max > 1 ? pct(Math.min(1, l.servedToday / max)) : '–'], ['Attente estimée', `${Math.round(l.queueWait)} s`], ['Recettes (part des forfaits)', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Coût par montée', l.servedToday ? fmtMoney(up / l.servedToday) : '–'], ['Longueur', `${Math.round(l.up.length * 6)} m`], ['Dénivelé', `${Math.round((l.top.y - l.base.y) * 5)} m`], ['Attractivité', '+' + gx(LIFTS[id].appeal, Math.max(1, l.level))]);
+      rows.push(['Montées aujourd’hui', l.servedToday], ['Montées hier', last ? last.n : '–'], ['Débit maximum', `${Math.round(l.throughput())} / min`], ['Utilisation', max > 1 ? pct(Math.min(1, l.servedToday / max)) : '–'], ['Attente estimée', `${Math.round(l.queueWait)} s`], ['Part des forfaits', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Coût par montée', l.servedToday ? fmtMoney(up / l.servedToday) : '–'], ['Longueur', `${Math.round(l.up.length * 6)} m`], ['Dénivelé', `${Math.round((l.top.y - l.base.y) * 5)} m`], ['Attractivité', '+' + gx(LIFTS[id].appeal, Math.max(1, l.level))]);
     } else {
       const s = W.slopes[id], d = SLOPES[id], up = this.upkeepOf('slope', id);
       const tot = Object.values(W.slopes).reduce((a, x) => a + (x.ridesToday || 0), 0);
       const est = tot ? (S.today.revenue.forfaits || 0) * ((s.ridesToday || 0) / tot) : 0;
       const fun = FUN[d.diff].map((x) => clamp(x * s.quality, 0, 2));
       const face = (x) => (x > 0.9 ? '😍' : x > 0.55 ? '🙂' : x > 0.25 ? '😐' : '😨');
-      rows.push(['Descentes aujourd’hui', s.ridesToday || 0], ['Descentes hier', last ? last.n : '–'], ['Affluence', pct(s.skiers / Math.max(9, s.length / 8))], ['Plaisir débutants', `${face(fun[0])} ${pct(Math.max(0, fun[0]))}`], ['Plaisir intermédiaires', `${face(fun[1])} ${pct(fun[1])}`], ['Plaisir experts', `${face(fun[2])} ${pct(fun[2])}`], ['Chutes aujourd’hui', s.fallsToday || 0], ['Recettes (part des forfaits)', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Longueur', `${Math.round(s.length * 6)} m`], ['Dénivelé', `${Math.round(s.path.drop * 5)} m`], ['Attractivité', '+' + Math.round((d.appealV ?? DIFF[d.diff].appeal) * slopeQ(Math.max(1, s.level)))]);
+      rows.push(['Descentes aujourd’hui', s.ridesToday || 0], ['Descentes hier', last ? last.n : '–'], ['Affluence', pct(s.skiers / Math.max(9, s.length / 8))], ['Plaisir débutants', `${face(fun[0])} ${pct(Math.max(0, fun[0]))}`], ['Plaisir moyens', `${face(fun[1])} ${pct(fun[1])}`], ['Plaisir experts', `${face(fun[2])} ${pct(fun[2])}`], ['Chutes aujourd’hui', s.fallsToday || 0], ['Part des forfaits', fmtMoney(est)], ['Entretien / jour', fmtMoney(up)], ['Longueur', `${Math.round(s.length * 6)} m`], ['Dénivelé', `${Math.round(s.path.drop * 5)} m`], ['Attractivité', '+' + Math.round((d.appealV ?? DIFF[d.diff].appeal) * slopeQ(Math.max(1, s.level)))]);
     }
     return { rows, hist: H };
   }
@@ -1020,7 +1020,8 @@ export class Game {
     if (d.price) out.push([d.kind === 'lodging' ? 'Prix / nuit' : 'Prix', fmtMoney(gx(d.price, L)), fmtMoney(gx(d.price, N))]);
     if (d.appeal) out.push(['Attractivité', gx(d.appeal, L), gx(d.appeal, N)]);
     if (d.upkeep) out.push(['Entretien / jour', fmtMoney(gx(d.upkeep, L, 1.09)), fmtMoney(gx(d.upkeep, N, 1.09))]);
-    return out;
+    const fr = (x) => String(x).replace(/(\d)\.(\d)/g, '$1,$2'); // virgule décimale
+    return out.map(([a, b, c]) => [a, fr(b), fr(c)]);
   }
 
   buy(kind, id) {

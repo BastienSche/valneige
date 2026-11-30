@@ -1,6 +1,8 @@
 # Valneige
 
-Jeu de gestion de station de ski en 3D pour iPhone (portrait, tactile). Three.js + Vite, tout est généré par le code (aucun modèle 3D ni son importé).
+Jouer tout de suite : https://bastiensche.github.io/valneige/ (mis à jour à chaque envoi sur `main`).
+
+Jeu de gestion de station de ski en 3D pour iPhone (à l'horizontale, tactile). Three.js + Vite, tout est généré par le code (aucun modèle 3D ni son importé).
 
 ## Jouer
 

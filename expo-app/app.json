@@ -3,7 +3,7 @@
     "name": "Valneige",
     "slug": "valneige",
     "version": "1.0.0",
-    "orientation": "default",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#0f1c33",
