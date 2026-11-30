@@ -1,0 +1,82 @@
+# Compile l'app iPhone sur un Mac de GitHub, la lance dans un simulateur et fabrique un .ipa non signé.
+# Lancement manuel uniquement (les minutes macOS comptent ×10 dans un dépôt privé).
+name: App iPhone
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Compiler le jeu
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+          xcodebuild -version
+
+      - name: Compiler pour le simulateur
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES build 2>&1 | tee sim.log | grep -E "error:|warning: .*App/App|BUILD|Resolve" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+
+      - name: Lancer dans un iPhone simulé
+        run: |
+          mkdir -p captures
+          APP=build/sim/Build/Products/Debug-iphonesimulator/App.app
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(r,x) for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')]
+          c.sort(key=lambda t:(t[0],'Pro' in t[1]['name'] and 'Max' not in t[1]['name']))
+          print(c[-1][1]['udid']); print(c[-1][1]['name'],c[-1][0],file=sys.stderr)")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --stdout="$PWD/app.log" --stderr="$PWD/app-err.log" "$UDID" fr.valneige.station
+          for t in 2 6 14 30 50; do
+            sleep $((t < 10 ? 4 : 14))
+            xcrun simctl io "$UDID" screenshot "captures/apres-${t}s.png"
+          done
+          echo "--- journal de l'app"
+          cat app.log app-err.log 2>/dev/null | tail -60 || true
+          # l'app doit toujours tourner
+          xcrun simctl spawn "$UDID" launchctl list | grep fr.valneige.station
+
+      - name: Compiler pour l'iPhone (non signé)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee ios.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" ios.log
+          APP=build/ios/Build/Products/Release-iphoneos/App.app
+          for f in public/index.html PrivacyInfo.xcprivacy Assets.car capacitor.config.json; do test -e "$APP/$f" || { echo "Manque $f"; exit 1; }; done
+          mkdir Payload && cp -R "$APP" Payload/ && zip -qry Valneige-non-signee.ipa Payload
+          ls -la Valneige-non-signee.ipa
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures-et-journaux
+          path: |
+            captures
+            *.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Valneige-ipa
+          path: Valneige-non-signee.ipa
