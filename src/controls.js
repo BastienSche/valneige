@@ -128,7 +128,10 @@ export class CameraRig {
       cam.position.y += dy;
     }
     // recentre la scène à côté du panneau ouvert
-    const moving = (v, to) => (Math.abs(to - v) < 0.0006 ? to : lerp(v, to, clamp(dt * 7, 0, 1)));
+    const ok = (v) => (Math.abs(v) < 2 ? v : 0); // une mesure folle rendrait tout l'écran noir
+    this.shiftTo = ok(this.shiftTo);
+    this.shiftXTo = ok(this.shiftXTo);
+    const moving = (v, to) => (Math.abs(to - ok(v)) < 0.0006 ? to : lerp(ok(v), to, clamp(dt * 7, 0, 1)));
     if (this.shift || this.shiftTo || this.shiftX || this.shiftXTo) {
       this.shift = moving(this.shift, this.shiftTo);
       this.shiftX = moving(this.shiftX, this.shiftXTo);

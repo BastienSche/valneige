@@ -85,24 +85,28 @@ export class Highlighter {
     const cc = this._cc || (this._cc = new THREE.Color());
     r.getClearColor(cc);
     const ca = r.getClearAlpha();
-    this.cam.layers.set(LAYER);
-    this.scene.background = null;
-    this.scene.overrideMaterial = this.maskMat;
-    r.shadowMap.autoUpdate = false;
-    r.setRenderTarget(this.rt);
-    r.setClearColor(0x000000, 0);
-    r.autoClear = true;
-    r.render(this.scene, this.cam);
-    r.setRenderTarget(null);
-    this.scene.overrideMaterial = null;
-    this.scene.background = bg;
-    this.cam.layers.mask = mask;
-    r.setClearColor(cc, ca);
+    try {
+      this.cam.layers.set(LAYER);
+      this.scene.background = null;
+      this.scene.overrideMaterial = this.maskMat;
+      r.shadowMap.autoUpdate = false;
+      r.setRenderTarget(this.rt);
+      r.setClearColor(0x000000, 0);
+      r.autoClear = true;
+      r.render(this.scene, this.cam);
+    } finally {
+      // remis en place même en cas d'erreur : sinon tout l'écran reste noir
+      r.setRenderTarget(null);
+      this.scene.overrideMaterial = null;
+      this.scene.background = bg;
+      this.cam.layers.mask = mask;
+      r.setClearColor(cc, ca);
+      r.autoClear = ac;
+      r.shadowMap.autoUpdate = auto;
+    }
     this.u.uAmt.value = this.amt;
     this.u.uTime.value = time;
     r.autoClear = false;
-    r.render(this.qScene, this.qCam);
-    r.autoClear = ac;
-    r.shadowMap.autoUpdate = auto;
+    try { r.render(this.qScene, this.qCam); } finally { r.autoClear = ac; }
   }
 }

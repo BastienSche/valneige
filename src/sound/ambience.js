@@ -16,7 +16,7 @@ export function makeAmbience(K, out, world) {
     return { g, n };
   };
   beds.vent = loop(420, 0.6);
-  beds.foule = loop(760, 0.9, 'bandpass', 1.7);
+  beds.foule = loop(540, 1.6, 'bandpass', 1.5);
   if (BED[world] === 'mer') beds.mer = loop(520, 0.5, 'lowpass');
   if (BED[world] === 'lave') beds.lave = loop(130, 0.7, 'lowpass', 0.6);
   if (BED[world] === 'vide') beds.vide = loop(90, 4, 'bandpass', 0.5);
@@ -43,15 +43,15 @@ export function makeAmbience(K, out, world) {
     /** s : { high 0–1, near 0–1, people 0–1, night, weather, ext } */
     update(s) {
       const t = ctx.currentTime;
-      ext += ((s.ext || 0) - ext) * 0.4;
+      ext += ((s.ext || 0) - ext) * (s.ext ? 0.4 : 0.75);
       const bad = s.weather === 'snow' ? 1 : s.weather === 'fog' ? 0.3 : 0;
-      to(beds.vent, (world === 'lune' ? 0.25 : 1) * (0.012 + s.high * 0.03 + bad * 0.03 + ext * 0.16), 0.5);
-      beds.vent.n.frequency.setTargetAtTime(360 + s.high * 260 + bad * 300 + ext * 900, t, 0.6);
-      to(beds.foule, s.night ? 0 : s.people * s.near * 0.11);
-      to(beds.mer, (0.02 + 0.014 * Math.sin(t * 0.55)) * (0.5 + s.near * 0.5), 1.6);
-      to(beds.lave, 0.03);
-      to(beds.vide, 0.06);
-      to(beds.sable, 0.004 + bad * 0.03 + 0.003 * Math.sin(t * 0.3), 1.5);
+      to(beds.vent, (world === 'lune' ? 0.25 : 1) * (0.009 + s.high * 0.012 + bad * 0.014 + ext * 0.04), ext < 0.02 ? 0.25 : 0.5);
+      beds.vent.n.frequency.setTargetAtTime(340 + s.high * 160 + bad * 160 + ext * 420, t, 0.6);
+      to(beds.foule, s.night ? 0 : s.people * s.near * (0.008 + Math.random() * 0.014), 0.35); // murmure, pas souffle
+      to(beds.mer, (0.015 + 0.011 * Math.sin(t * 0.55)) * (0.5 + s.near * 0.5), 1.6);
+      to(beds.lave, 0.018);
+      to(beds.vide, 0.032);
+      to(beds.sable, 0.004 + bad * 0.012 + 0.003 * Math.sin(t * 0.3), 1.5);
       if (t > next) { const first = !next; next = t + 5 + Math.random() * 11; if (!first && !s.quiet) EVENTS[world]?.(t + 0.05, Math.random() * 1.4 - 0.7, s.night); }
     },
   };

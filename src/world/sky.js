@@ -189,10 +189,10 @@ export class Sky {
       lightDir.set(-0.4, 0.75, 0.5).normalize();
       this.sun.color.lerp(new THREE.Color('#8fa6e6'), moon);
     }
-    this.sun.intensity = Math.max(sunI * 1.3, moon * 0.8);
+    this.sun.intensity = Math.max(sunI * 1.3, moon * 0.8 * (1 + (THEME.nightK || 0) * 0.7));
     this.hemi.color.copy(a.hemiSky).lerp(b.hemiSky, t);
     this.hemi.groundColor.copy(a.hemiGround).lerp(b.hemiGround, t);
-    this.hemi.intensity = lerp(a.hemiI, b.hemiI, t) * 1.3 * (1 + W.cloud * 0.3);
+    this.hemi.intensity = lerp(a.hemiI, b.hemiI, t) * 1.3 * (1 + W.cloud * 0.3) * (1 + (THEME.nightK || 0) * this.night); // roche noire : la nuit reste lisible
 
     const fog = this.scene.fog;
     fog.color.copy(a.fog).lerp(b.fog, t);

@@ -72,7 +72,7 @@ export const STATIONS = {
     terrain: { seed: 7707, rise: 112, peaks: [[6, -222, 120, 92, 215], [6, -232, 26, 22, -95], [-156, -150, 58, 52, 62], [164, -140, 58, 52, 62]], side: 150, back: 120, rough: 1.15 },
     tops: { teleski: [-96, -40], telesiege: [108, -104], telecabine: [-96, -168], telepherique: [44, -196], second: [66, -66] },
     theme: { snow: '#a3948f', shade: '#7f716f', warm: '#c2a594', rocks: ['#3b3034', '#2f272b', '#483a3d', '#262024'], pines: ['#3b4a34', '#4c5c40', '#36452f', '#55664a'], trees: 0.6, sky: '#d9785a', skyK: 0.42, veins: true, run: '#e9dfda', flake: '#8f8481', snowName: ['Pluie de cendres', '🌋'], lava: [6, -232], steep: -0.05, weather: { sun: 4, cloud: 3, snow: 1.6, fog: 0.6 },
-      world: 'brasier', tree: 'dead', tip: '#b5a7a2', far: ['#6a5558', '#4a3b40', '#2c2327'], packed: '#9d8f8b', road: ['#584c50', '#2f282c'], air: { colors: ['#ff7a2a', '#ffb347', '#ff4a1a'], vy: 5, wind: 2, size: 1.1, glow: true },
+      world: 'brasier', nightK: 1.1, tree: 'dead', tip: '#b5a7a2', far: ['#6a5558', '#4a3b40', '#2c2327'], packed: '#9d8f8b', road: ['#584c50', '#2f282c'], air: { colors: ['#ff7a2a', '#ffb347', '#ff4a1a'], vy: 5, wind: 2, size: 1.1, glow: true },
       mat: { wood: '#4a3436', woodDark: '#2a1d1f', woodLight: '#8a5a44', cream: '#c9b8a8', roof: '#a3231a', roofSlate: '#3a2a2c', roofGreen: '#6b1f1a', stone: '#4a4146', snow: '#b3a5a0', white: '#e8ddd6' } },
     lifts: ['Téléski des Braises', 'Télésiège des Cendres', 'Télécabine du Feu', 'Téléphérique du Cratère', 'Télésiège de Soufre'],
     slopes: ['Les Braises', 'Snowpark Magma', 'La Cendrée', 'La Fournaise', 'Feu Follet', 'La Coulée Rouge', 'Le Cratère', 'La Gueule Ardente', 'Le Soufre', 'L’Éruption'],

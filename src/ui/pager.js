@@ -42,6 +42,8 @@ export class Pager {
   }
 
   _root() {
+    const fix = this.body.querySelector(':scope > .pgroot');
+    if (fix) return fix;
     let r = this.body.querySelector(':scope > section[data-tab]:not([hidden])') || this.body.querySelector(':scope > .fitw') || this.body;
     for (let k = 0; k < 2; k++) { const c = [...r.children].filter(vis); if (c.length === 1 && c[0].children.length > 2 && c[0].offsetHeight > this.body.clientHeight) r = c[0]; else break; }
     return r;
@@ -56,6 +58,9 @@ export class Pager {
     for (const e of b.querySelectorAll('[data-pgz]')) { e.style.zoom = ''; delete e.dataset.pgz; }
     this.sheet.classList.remove('paged');
     this.pages = [];
+    // volet fixe à côté des pages : réduit s'il est trop haut
+    const side = b.querySelector(':scope > .pgside');
+    if (side) { const c = getComputedStyle(b), room = b.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom); if (side.offsetHeight > room) { side.style.zoom = Math.max(0.6, (room / side.offsetHeight) * 0.98).toFixed(3); side.dataset.pgz = 1; } }
     if (b.scrollHeight <= b.clientHeight + 2) { this._nav(); return; }
     if (root !== b) root.style.zoom = '';
     this.sheet.classList.add('paged');
@@ -68,18 +73,25 @@ export class Pager {
     }
     let cur = null;
     rows.forEach((r) => {
-      if (cur && r.bot - cur.top > avail) {
-        const tail = cur.rows[cur.rows.length - 1];
-        // un titre ne reste jamais seul en bas de page
-        if (tail.head && cur.rows.length > 1) { cur.rows.pop(); cur = { top: tail.top, rows: [tail] }; this.pages.push(cur); } else cur = null;
+      // une page n'est jamais faite de titres seuls : ils gardent au moins une rangée avec eux
+      if (cur && r.bot - cur.top > avail && cur.rows.some((x) => !x.head)) {
+        let k = cur.rows.length;
+        while (k > 1 && cur.rows[k - 1].head) k--;
+        const heads = cur.rows.splice(k);
+        cur = heads.length ? { top: heads[0].top, rows: heads } : null;
+        if (cur) this.pages.push(cur);
       }
       if (!cur) { cur = { top: r.top, rows: [] }; this.pages.push(cur); }
       cur.rows.push(r);
     });
+    // un simple mot de la fin ne mérite pas sa page
+    const end = this.pages[this.pages.length - 1];
+    if (this.pages.length > 1 && end.rows.every((r) => r.head)) { this.pages.pop(); this.pages[this.pages.length - 1].rows.push(...end.rows); }
+    const tall = this.pages.map((p) => p.rows[p.rows.length - 1].bot - p.top);
     this.pages = this.pages.map((p) => p.rows.flatMap((r) => r.list));
     this.go(this.page);
-    // un bloc plus haut que l'écran est réduit
-    for (const p of this.pages) if (p.length === 1 && p[0].offsetHeight > avail) { p[0].style.zoom = Math.max(0.55, (avail / p[0].offsetHeight) * 0.98); p[0].dataset.pgz = 1; }
+    // une page plus haute que l'écran est réduite
+    this.pages.forEach((p, k) => { if (tall[k] > avail + 1) for (const e of p) { e.style.zoom = Math.max(0.55, (avail / tall[k]) * 0.98).toFixed(3); e.dataset.pgz = 1; } });
   }
 
   go(n) {

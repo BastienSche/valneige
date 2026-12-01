@@ -73,6 +73,7 @@ function start() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     if (!ski.active) camera.fov = w < h ? 56 : 44;
+    camera.aspect = Math.max(0.2, Math.min(6, camera.aspect));
     camera.updateProjectionMatrix();
     world.fx.resize(h, renderer.getPixelRatio());
     hl.resize(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
@@ -175,7 +176,7 @@ function start() {
   rig.home = (time = 1.4) => rig.flyTo(home(), port() ? 290 : 225, { az: 0.1, polar: 1.3, time });
   rig.home(3.6);
 
-  let last = performance.now();
+  let last = performance.now(), lost = 0;
   let slowT = 0;
   let frames = 0;
   let slowRuns = 0;
@@ -193,9 +194,42 @@ function start() {
     return undefined;
   };
   const upright = () => mobile && import.meta.env.PROD && view.h > view.w * 1.05;
+  let stood = false, standT = 0, goodT = 0, lostT = 0;
+  const good = { p: new THREE.Vector3(), t: new THREE.Vector3(), f: 44 };
+  /** caméra folle : on revient à la dernière bonne vue ; mémoire graphique perdue sans prévenir : on relance */
+  function heal(now) {
+    const c = camera.position, t = rig.target;
+    if (Number.isFinite(c.x + c.y + c.z + t.x + t.y + t.z + camera.fov + camera.quaternion.w + rig.shift + rig.shiftX + camera.projectionMatrix.elements[0] + camera.projectionMatrix.elements[5] + camera.projectionMatrix.elements[8] + camera.projectionMatrix.elements[9]) && c.lengthSq() < 4e6) {
+      if (now - goodT > 400 && !ski.active) { goodT = now; good.p.copy(c); good.t.copy(t); good.f = camera.fov; }
+    } else {
+      note('Caméra remise en place');
+      c.copy(good.p);
+      t.copy(good.t);
+      camera.fov = good.f;
+      camera.up.set(0, 1, 0);
+      camera.lookAt(t);
+      camera.updateProjectionMatrix();
+      rig.fly = rig.follow = null;
+      rig.shift = rig.shiftX = rig.shiftTo = rig.shiftXTo = rig.shake = 0;
+      camera.clearViewOffset();
+      resize();
+      rig.touch.reset();
+      rig.touch.distTo = null;
+      if (ski.active) ski.camReset();
+    }
+    if (now - lostT > 1000) { lostT = now; if (renderer.getContext().isContextLost()) lost ||= setTimeout(() => reload(), 4000); }
+  }
   function frame(now) {
-    // téléphone debout : le jeu attend (écran « Tourne ton téléphone »)
-    if (upright()) { last = now; return; }
+    // téléphone debout : le jeu attend en silence (écran « Tourne ton téléphone »)
+    if (upright()) {
+      last = now;
+      if (!stood) { stood = true; safe(() => ski.interrupted()); }
+      pauseAudio();
+      // iOS annonce parfois la rotation trop tôt : on remesure jusqu'à ce que ce soit vrai
+      if (now - standT > 250) { standT = now; const w = view.w; measure(); if (view.w !== w) resize(); }
+      return;
+    }
+    if (stood) { stood = false; resumeAudio(); resize(); }
     // écrans 120 Hz (Android) : 60 images par seconde suffisent, la batterie dit merci
     if (mobile && import.meta.env.PROD) {
       const raw = now - tick;
@@ -208,7 +242,7 @@ function start() {
     safe(() => game.update(dt));
     const tool = draw.active ? draw : place.active ? place : axe.active ? axe : null;
     const pan = ski.active ? null : safe(() => edge.update(dt, tool, tool?.finger || null));
-    rig.update(dt);
+    safe(() => rig.update(dt));
     safe(() => { if (pan) tool?.onPan?.(pan); });
     safe(() => ski.update(dt, now / 1000));
     safe(() => extras.update(dt, !ski.active && !draw.active && !place.active && !axe.active));
@@ -238,8 +272,12 @@ function start() {
       rig.shake = Math.max(0, rig.shake - dt * 2.2);
     }
     if (mobile && ++shadowTick % 3 === 0) renderer.shadowMap.needsUpdate = true;
-    renderer.render(scene, camera);
-    hl.render(dt, now / 1000);
+    heal(now);
+    // la nuit reste lisible sur un téléphone, et les pistes sont éclairées quand on skie
+    const bright = 0.9 * (1 + (world.sky.night || 0) * (ski.active ? 1.15 : 0.35));
+    renderer.toneMappingExposure += (bright - renderer.toneMappingExposure) * Math.min(1, dt * 3);
+    safe(() => renderer.render(scene, camera));
+    safe(() => hl.render(dt, now / 1000));
     camera.position.x -= sx;
     camera.position.y -= sy;
     // baisse la résolution si l'appareil peine
@@ -281,9 +319,8 @@ function start() {
   onBack(() => hud.back?.());
   registerOffline();
   // iOS peut reprendre la mémoire graphique en arrière-plan : on relance si elle ne revient pas
-  let lost = 0;
-  canvas.addEventListener('webglcontextlost', () => { game.save(); lost = setTimeout(() => reload(), 4000); });
-  canvas.addEventListener('webglcontextrestored', () => { clearTimeout(lost); applyQuality(); });
+  canvas.addEventListener('webglcontextlost', () => { game.save(); pauseAudio(); clearTimeout(lost); lost = setTimeout(() => reload(), 4000); });
+  canvas.addEventListener('webglcontextrestored', () => { clearTimeout(lost); lost = 0; resumeAudio(); applyQuality(); });
 
   const loading = document.getElementById('loading');
   loading.classList.add('out');

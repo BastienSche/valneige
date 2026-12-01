@@ -36,25 +36,26 @@ export function mulberry32(seed) {
   };
 }
 
+const NB = '\u00a0'; // un montant n'est jamais coupé en fin de ligne
 export function fmtMoney(n) {
-  if (n >= 5e15) return '∞ €'; // triche
+  if (n >= 5e15) return '∞' + NB + '€'; // triche
   const neg = n < 0;
   const a = Math.abs(n);
   let s;
   const sig = (x) => String(x >= 100 ? Math.round(x) : +x.toFixed(x >= 10 ? 1 : 2)).replace('.', ',');
-  if (a >= 1e15) s = sig(a / 1e15) + ' P€';
-  else if (a >= 1e12) s = sig(a / 1e12) + ' T€';
-  else if (a >= 1e9) s = sig(a / 1e9) + ' Md€';
-  else if (a >= 999950) s = sig(a / 1e6) + ' M€';
-  else if (a >= 1e5 && a < 999950) s = (a / 1e3).toFixed(1).replace('.0', '').replace('.', ',') + ' k€';
-  else s = Math.round(a).toLocaleString('fr-FR').replace(/ | /g, ' ') + ' €';
+  if (a >= 1e15) s = sig(a / 1e15) + NB + 'P€';
+  else if (a >= 1e12) s = sig(a / 1e12) + NB + 'T€';
+  else if (a >= 1e9) s = sig(a / 1e9) + NB + 'Md€';
+  else if (a >= 999950) s = sig(a / 1e6) + NB + 'M€';
+  else if (a >= 1e5 && a < 999950) s = (a / 1e3).toFixed(1).replace('.0', '').replace('.', ',') + NB + 'k€';
+  else s = Math.round(a).toLocaleString('fr-FR').replace(/\s/g, NB) + NB + '€';
   return (neg ? '-' : '') + s;
 }
 
 /** montant court pour les petits espaces */
 export function fmtShort(n) {
   const a = Math.abs(n);
-  return a >= 1e4 && a < 999500 ? `${n < 0 ? '-' : ''}${Math.round(a / 1e3)} k€` : fmtMoney(n);
+  return a >= 1e4 && a < 999500 ? `${n < 0 ? '-' : ''}${Math.round(a / 1e3)}${NB}k€` : fmtMoney(n);
 }
 
 export function fmtTime(minutes) {

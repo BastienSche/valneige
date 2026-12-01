@@ -8,7 +8,7 @@ import { makeAmbience } from './sound/ambience.js';
 const LEVEL = [0, 0.4, 0.75, 1.15]; // coupé, bas, moyen, fort
 let ctx = null, master = null, bus = {}, kits = {}, song = null, amb = null, tone = null;
 let world = 'valneige', vol = { music: 2, fx: 2, amb: 2 }, quiet = 0, mode = 'calm', timer = null, nextT = 0, ext = 0;
-let scene = { high: 0, near: 1, people: 0, night: false, weather: 'sun' };
+let scene = { high: 0, near: 1, people: 0, night: false, weather: 'sun' }, beat = 0, gone = false;
 const last = {};
 
 /** assemble les voies dans un contexte (celui du jeu, ou hors ligne pour les mesures) */
@@ -46,6 +46,7 @@ function ensure() {
 }
 function apply() { if (ctx) for (const k in bus) bus[k].gain.setTargetAtTime((LEVEL[vol[k]] ?? 0.75) * (k === 'music' ? 0.8 : 1), ctx.currentTime, 0.12); }
 
+const part = (v) => (v > 0 ? Math.min(1, v) : 0); // une valeur folle (NaN) vaut 0
 let slow = 0;
 function run() {
   if (!ctx || ctx.state !== 'running') { nextT = ctx ? ctx.currentTime + 0.1 : 0; return; }
@@ -57,6 +58,9 @@ function run() {
       song.tick(t);
     }
   } else nextT = ctx.currentTime + 0.1;
+  // l'image ne bouge plus (téléphone debout, incident) : le souffle s'arrête avec elle
+  const stuck = performance.now() - beat > 1600;
+  if (stuck !== gone) { gone = stuck; bus.amb.gain.setTargetAtTime(stuck ? 0 : LEVEL[vol.amb] ?? 0.75, ctx.currentTime, 0.25); if (stuck) ext = 0; }
   if (vol.amb && ++slow % 5 === 0) amb.update({ ...scene, ext, quiet: mode === 'ski' });
 }
 
@@ -81,7 +85,8 @@ export const songTitle = () => song?.song.title || '';
 
 /** ce qui se passe : { hour, night, weather, visitors, dist, menu, alert, paused } */
 export function setScene(s) {
-  scene = { high: Math.min(1, Math.max(0, (s.dist - 130) / 320)), near: Math.min(1, Math.max(0, 1 - (s.dist - 50) / 190)), people: Math.min(1, s.visitors / 220), night: s.night, weather: s.weather };
+  beat = performance.now();
+  scene = { high: part((s.dist - 130) / 320), near: part(1 - (s.dist - 50) / 190), people: part(s.visitors / 220), night: s.night, weather: s.weather };
   if (!song) return;
   song.mode = mode;
   song.level = s.night ? 0 : s.hour < 9.5 || s.hour > 17.5 ? 1 : s.visitors > 170 ? 3 : 2;
@@ -95,8 +100,8 @@ export function setMusicMode(m) {
   mode = m;
   if (song) { song.mode = m; song.step = 0; song.section = 0; }
 }
-/** vent de la vitesse (ski) */
-export function setWind(v) { ext = Math.max(0, Math.min(1, (v - 0.1) * 1.4)); }
+/** vent de la vitesse (ski), 0 à 1 */
+export function setWind(v) { ext = part(v); }
 
 /** exécute f sans aucun son ni vibration : ce que les ouvriers font tout seuls */
 export function hush(f) { quiet++; try { return f(); } finally { quiet--; } }

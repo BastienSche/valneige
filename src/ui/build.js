@@ -164,6 +164,7 @@ const METHODS = {
     const g = this.g, S = g.state;
     const body = this.sheet.querySelector('.body');
     body.innerHTML = '';
+    body.classList.toggle('cmbv', this.atab === 'combo' && this.wide);
     const n = COMBOS.reduce((a, c) => a + (g.comboStars[c.id] || 0), 0);
     this.sheet.querySelectorAll('[data-a]').forEach((b) => b.classList.toggle('on', b.dataset.a === this.atab));
     this.sheet.querySelector('[data-a=combo] b').textContent = `${n} ★`;
@@ -197,14 +198,16 @@ const METHODS = {
     const g = this.g, S = g.state;
     const act = Object.entries(g.comboMul).filter(([, v]) => v > 0);
     const tot = Object.values(S.sg || {}).reduce((a, x) => a + x, 0);
-    body.insertAdjacentHTML('beforeend', `<div class="cmb-sum num">${act.length ? act.map(([k, v]) => `<span>${CAT_LABEL[k]} <b>+${Math.round(v * 100)} %</b></span>`).join('') : '<span>Associe les bons éléments pour gagner des bonus permanents</span>'}${tot >= 1 ? `<u>💰 ${fmtMoney(tot)} gagnés grâce aux combos</u>` : ''}</div>`);
+    let last = -1;
+    this.live = null;
     const order = [...COMBOS].map((c) => {
       const st = g.comboStars[c.id] ?? starsOf(g, c);
       const need = Math.min(2, st);
       const k = c.parts.reduce((a, p) => a + Math.min(1, p.val(g) / p.need[need]), 0) / c.parts.length;
       return { c, st, k: st >= 3 ? -1 : k };
-    }).sort((a, b) => (b.c.id === 'monde') - (a.c.id === 'monde') || b.k - a.k || b.st - a.st);
-    for (const { c, st } of order) {
+    }).sort((a, b) => (a.st >= 3) - (b.st >= 3) || (b.c.id === 'monde') - (a.c.id === 'monde') || b.k - a.k || b.st - a.st);
+    const cats = (c) => c.cats.map((x) => CAT_LABEL[x]).join(', ').replace(/, ([^,]*)$/, ' et $1');
+    const card = ({ c, st }) => {
       const e = document.createElement('div');
       e.className = 'bcard combo' + (c.id === 'monde' ? ' sig' : '') + (st ? ' on' : '') + (st >= 3 ? ' max' : '');
       e.dataset.combo = c.id;
@@ -214,11 +217,39 @@ const METHODS = {
         const v = p.val(g), need = p.need[lvlN], ok = v >= need, stp = ok || st >= 3 ? null : stepFor(g, p);
         return `<div class="part${ok ? ' ok' : ''}"><span>${p.icon}</span><div><b>${esc(p.label)}</b><i><i style="width:${Math.min(100, (v / need) * 100)}%"></i></i></div><em class="num">${Math.min(v, need)} / ${need}</em>${stp ? `<button class="num" data-p="${k}"><span>${esc(stp.label.length > 20 ? stp.label.slice(0, 19) + '…' : stp.label)}</span>${stp.cost && stp.cost < Infinity ? `<small data-cost="${stp.cost}">${fmtShort(stp.cost)}</small>` : stp.hint ? `<small>${esc(stp.hint)}</small>` : ''}</button>` : ok ? '<u>✔</u>' : ''}</div>`;
       }).join('');
-      e.innerHTML = `<span class="ico">${c.icon}</span><span class="txt"><b>${esc(c.name)} <span class="stars">${'★'.repeat(st)}<i>${'★'.repeat(3 - st)}</i></span></b><p>${st ? `<strong>+${c.pct * st} % ${c.cats.map((x) => CAT_LABEL[x]).join(', ').replace(/, ([^,]*)$/, ' et $1')}</strong>${S.sg?.[c.id] >= 1 ? ` · ${fmtShort(S.sg[c.id])} gagnés` : ''}` : esc(c.tip)}</p>${st < 3 ? `<span class="tags num"><span class="tag">${'★'.repeat(st + 1)} : +${c.pct * (st + 1)} % ${c.cats.map((x) => CAT_LABEL[x]).join(', ').replace(/, ([^,]*)$/, ' et $1')}${eur >= 2 ? ` ≈ +${fmtShort(eur)} / jour` : ''}</span></span>` : '<span class="tags"><span class="tag">🏆 Combo au maximum</span></span>'}</span>${st < 3 ? `<div class="parts">${parts}</div>` : ''}`;
+      e.innerHTML = `<span class="ico">${c.icon}</span><span class="txt"><b>${esc(c.name)} <span class="stars">${'★'.repeat(st)}<i>${'★'.repeat(3 - st)}</i></span></b><p>${st ? `<strong>+${c.pct * st} % ${cats(c)}</strong>${S.sg?.[c.id] >= 1 ? ` · ${fmtShort(S.sg[c.id])} gagnés` : ''}` : esc(c.tip)}</p>${st < 3 ? `<span class="tags num"><span class="tag">${'★'.repeat(st + 1)} : +${c.pct * (st + 1)} % ${cats(c)}${eur >= 2 ? ` ≈ +${fmtShort(eur)} / jour` : ''}</span></span>` : '<span class="tags"><span class="tag">🏆 Combo au maximum</span></span>'}</span>${st < 3 ? `<div class="parts">${parts}</div>` : ''}`;
       e.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { const stp = stepFor(g, c.parts[+b.dataset.p]); if (stp) this._show(stp.act); }));
-      body.append(e);
+      return e;
+    };
+    if (this.wide) {
+      // écran large : toutes les tuiles d'un côté, le combo choisi de l'autre
+      body.innerHTML = '<div class="pgside cmbd"></div><div class="pgroot cmbs"></div>';
+      const [side, list] = body.children;
+      const mine = () => { const e = document.createElement('div'); e.className = 'bcard combo cmine'; e.innerHTML = `<span class="ico">🎁</span><span class="txt"><b>Tes bonus</b><p>${act.length ? (tot >= 1 ? `<strong>${fmtMoney(tot)} gagnés grâce aux combos</strong>` : 'Actifs en permanence') : 'Associe les bons éléments pour gagner des bonus permanents.'}</p></span>${act.length ? `<div class="cbon num">${act.sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span>${CAT_LABEL[k]}<b>+${Math.round(v * 100)} %</b></span>`).join('')}</div>` : ''}`; return e; };
+      const show = (id) => {
+        this.comboSel = id;
+        const o = order.find((x) => x.c.id === id);
+        side.style.zoom = '';
+        side.replaceChildren(o ? card(o) : mine());
+        list.querySelectorAll('.ctile').forEach((t) => t.classList.toggle('sel', t.dataset.combo === id));
+        last = -1;
+        this.live?.();
+      };
+      const tile = (id, icon, name, cls, sub, w) => {
+        const t = document.createElement('button');
+        t.className = 'ctile ' + cls;
+        t.dataset.combo = id;
+        t.innerHTML = `<span>${icon}</span><b>${esc(name)}</b><em>${sub}</em>${w === null ? '' : `<i><i style="width:${w}%"></i></i>`}`;
+        t.addEventListener('click', () => { sfx('click'); show(id); this.pager?.update(); });
+        list.append(t);
+      };
+      tile('_', '🎁', 'Tes bonus', 'cmine', `${act.length} actif${act.length > 1 ? 's' : ''}`, null);
+      for (const { c, st, k } of order) tile(c.id, c.icon, c.name, (st ? 'on' : '') + (st >= 3 ? ' max' : ''), `<span class="stars">${'★'.repeat(st)}<i>${'★'.repeat(3 - st)}</i></span>`, st >= 3 ? null : Math.round(Math.min(1, k) * 100));
+      show(this.comboSel === '_' || order.some((x) => x.c.id === this.comboSel) ? this.comboSel : order[0].c.id);
+    } else {
+      body.insertAdjacentHTML('beforeend', `<div class="cmb-sum num">${act.length ? act.map(([k, v]) => `<span>${CAT_LABEL[k]} <b>+${Math.round(v * 100)} %</b></span>`).join('') : '<span>Associe les bons éléments pour gagner des bonus permanents</span>'}${tot >= 1 ? `<u>💰 ${fmtMoney(tot)} gagnés grâce aux combos</u>` : ''}</div>`);
+      for (const o of order) body.append(card(o));
     }
-    let last = -1;
     this.live = () => { const m = S.money; if (Math.abs(m - last) < 1) return; last = m; body.querySelectorAll('[data-cost]').forEach((x) => x.classList.toggle('no', +x.dataset.cost > m)); };
     this.live();
   },

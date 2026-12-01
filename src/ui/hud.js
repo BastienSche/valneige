@@ -658,6 +658,7 @@ export class HUD {
     this._applyHighlight();
     this._flushMoney(dt);
     this._updateBubbles(dt);
+    if (this._late && !this._hands() && !this.modal.classList.contains('open')) { const r = this._late; this._late = null; this.report(r); }
     if (this.news?.length && (this._newsT -= dt) < 0) this._showNews();
     this.t += dt;
     if (this.t < 0.16) return;
@@ -1093,7 +1094,10 @@ export class HUD {
     this.modal.querySelector('.ok').addEventListener('click', () => { sfx('click'); this.modal.classList.remove('open'); });
   }
 
+  /** le joueur skie, trace ou place : les fenêtres attendent */
+  _hands() { return this.ski?.active || this.draw?.active || this.place?.active || this.axe?.active; }
   report(r) {
+    if (this._hands()) { this._late = r; return; }
     const rows = Object.entries(r.breakdown).filter(([k, n]) => k !== 'bonus' && n >= 1).sort((a, b) => b[1] - a[1]);
     // trois conseils au plus, le plus utile d'abord
     const tips = [...(r.refused > 3 ? [['🅿️', 'Station pleine : agrandis le parking', `${r.refused} refusés`]] : []), ...r.complaints.map((c) => ['💬', c.tip, `${c.n} avis`])].slice(0, 3);

@@ -388,11 +388,14 @@ export class SkiRun {
     this.count = 4;
     this.touch.clear();
     this.keys.l = this.keys.r = 0;
+    setWind(0);
   }
 
   // ────────── boucle ──────────
   update(dt, time) {
     if (!this.state) return;
+    // une fenêtre par-dessus la descente : on attend qu'elle soit fermée
+    if (this.state !== 'end' && this.hud.modal.classList.contains('open')) { this.interrupted(); this._camera(dt); return; }
     this.t += dt;
     if (this.state === 'intro') {
       const c = 4 - Math.floor(this.t / 0.8);
@@ -408,6 +411,9 @@ export class SkiRun {
       }
     }
     if (this.state === 'run') this._run(dt, time);
+    // filet : une valeur folle ne doit jamais envoyer la caméra dans le vide
+    if (Number.isFinite(this.X + this.Y + this.Z + this.yaw + this.v + this.vy + this.vG)) this.ok = [this.X, this.Z, this.yaw];
+    else { [this.X, this.Z, this.yaw] = this.ok; this.Y = heightAt(this.X, this.Z); this.v = 6; this.vy = this.vG = this.y = this.steer = 0; this.air = false; this.pIdx = 0; this._project(); }
     this._place(dt);
     this._camera(dt);
     this._coinMatrices(time);
@@ -438,6 +444,7 @@ export class SkiRun {
       for (const t of l.towers || []) put(t.position.x, t.position.z, 0.7, 'pylône', 14);
     }
     for (const id in W.plots) { const e = W.plots[id]; if (e.plot.mountain && this.g.state.plots[id]) put(e.pos.x, e.pos.z, 8, 'chalet', 10); }
+    this.walls = this.g.town().boxes.filter((b) => !b.deco);
     this.pk = new Set();
     for (const sl of Object.values(W.slopes)) {
       if (!sl.built) continue;
@@ -445,6 +452,8 @@ export class SkiRun {
       for (let i = 0; i < P.n; i += 2) for (let o = -hw; o <= hw; o += 3) this.pk.add(((P.x[i] - P.tz[i] * o) >> 2) + ',' + ((P.z[i] + P.tx[i] * o) >> 2));
     }
   }
+  /** bâtiment du village à cet endroit (marge m) */
+  _wall(x, z, m) { for (const b of this.walls) if (x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m) return b; return null; }
   _near(x, z, f) {
     const cx = Math.floor(x / 10), cz = Math.floor(z / 10);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = this.hash.get(cx + i + ',' + (cz + j)); if (l) for (const o of l) f(o); }
@@ -567,6 +576,16 @@ export class SkiRun {
       if (q < o.r + 1.7 && q > rr && this.v > 11 && !pack && !o.seen && this.shave <= 0) { o.seen = 1; this.shave = 0.6; this.coins += 2; this._hit(); this.msg('FRÔLÉ ! +2 🪙', 'cyan'); sfx('gate', this.combo); }
     });
 
+    // murs du village : on glisse le long, on n'entre pas dedans
+    const wall = this.Y - h1 < 7 && this._wall(this.X, this.Z, 0.7);
+    if (wall) {
+      const s4 = [[this.X - wall.x0 + 0.7, -1, 0], [wall.x1 + 0.7 - this.X, 1, 0], [this.Z - wall.z0 + 0.7, 0, -1], [wall.z1 + 0.7 - this.Z, 0, 1]].sort((a, b) => a[0] - b[0])[0];
+      this.X += s4[1] * s4[0];
+      this.Z += s4[2] * s4[0];
+      const vn = mx * s4[1] + mz * s4[2];
+      if (vn < 0) { this.yaw = Math.atan2(mx - s4[1] * vn * 1.15, mz - s4[2] * vn * 1.15); this._bump(0.8, 'hit'); }
+    }
+
     // objets de la piste
     for (const it of this.items) {
       if (!it.on) continue;
@@ -640,7 +659,7 @@ export class SkiRun {
       const t = `🏔️ Hors-piste ${Math.round(this.wild)} m${far > 14 ? ` · piste ${front > Math.abs(side) * 2.2 ? '▲' : side > 0 ? '◀' : '▶'}` : ''}`;
       if (box.textContent !== t) box.textContent = t;
     }
-    setWind(0.1 + this.v * 0.016);
+    setWind(this.crash > 0 ? 0 : (this.v - 4) / 30);
   }
 
   /** porte manquée : une seconde de plus (couper tout droit ne donne pas l'or) */
@@ -768,7 +787,10 @@ export class SkiRun {
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
     const orbit = this.state === 'end' ? this.t * 0.5 : 0;
     const ox = fx * Math.cos(orbit) - fz * Math.sin(orbit), oz = fz * Math.cos(orbit) + fx * Math.sin(orbit);
-    _q.set(v.pos.x - ox * back, v.pos.y - this.y * 0.5 + up, v.pos.z - oz * back);
+    // jamais dans un mur : la caméra se rapproche tant que la place manque
+    let room = back;
+    if (this.walls.length && v.pos.z > 0) for (let k = 1.5; k < back; k += 0.75) if (this._wall(v.pos.x - ox * k, v.pos.z - oz * k, 0.9)) { room = Math.max(1.5, k - 0.75); break; }
+    _q.set(v.pos.x - ox * room, v.pos.y - this.y * 0.5 + up + (back - room) * 0.45 + (this.state === 'end' ? 1.6 : 0), v.pos.z - oz * room);
     _q.y = Math.max(_q.y, heightAt(_q.x, _q.z) + (port ? 4.3 : 3.5));
     this.camPos.lerp(_q, clamp(dt * (this.state === 'run' ? 10 : 3.5), 0, 1));
     const fl = heightAt(this.camPos.x, this.camPos.z) + 2.6;
@@ -785,6 +807,14 @@ export class SkiRun {
     this.cam.updateProjectionMatrix();
   }
 
+  /** caméra perdue : on la recolle derrière le skieur */
+  camReset() {
+    this.camYaw = undefined;
+    this.cam.fov = 60;
+    this.camPos.copy(this.p.pos).y += 8;
+    this.camLook.copy(this.p.pos);
+  }
+
   // ────────── fin ──────────
   /** valeur des pièces ramassées */
   _cash() {
@@ -793,6 +823,7 @@ export class SkiRun {
     return cash;
   }
   _finish() {
+    setWind(0);
     this.state = 'end';
     this.t = 0;
     this.v = 0;
