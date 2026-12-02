@@ -74,7 +74,8 @@ export class Pager {
     let cur = null;
     rows.forEach((r) => {
       // une page n'est jamais faite de titres seuls : ils gardent au moins une rangée avec eux
-      if (cur && r.bot - cur.top > avail && cur.rows.some((x) => !x.head)) {
+      // une rangée qui dépasse à peine entre quand même : la page est un peu réduite plutôt qu'à moitié vide
+      if (cur && r.bot - cur.top > avail * 1.09 && cur.rows.some((x) => !x.head)) {
         let k = cur.rows.length;
         while (k > 1 && cur.rows[k - 1].head) k--;
         const heads = cur.rows.splice(k);
@@ -89,15 +90,26 @@ export class Pager {
     if (this.pages.length > 1 && end.rows.every((r) => r.head)) { this.pages.pop(); this.pages[this.pages.length - 1].rows.push(...end.rows); }
     const tall = this.pages.map((p) => p.rows[p.rows.length - 1].bot - p.top);
     this.pages = this.pages.map((p) => p.rows.flatMap((r) => r.list));
-    this.go(this.page);
-    // une page plus haute que l'écran est réduite
+    // une page plus haute que l'écran est réduite (première estimation, ajustée à l'affichage)
     this.pages.forEach((p, k) => { if (tall[k] > avail + 1) for (const e of p) { e.style.zoom = Math.max(0.55, (avail / tall[k]) * 0.98).toFixed(3); e.dataset.pgz = 1; } });
+    this.go(this.page);
+  }
+
+  /** la page affichée tient entièrement : sinon on la réduit encore, mesure à l'appui */
+  _fit() {
+    const b = this.body, p = this.pages[this.page];
+    if (!b || !p?.length) return;
+    for (let k = 0; k < 4 && b.scrollHeight > b.clientHeight + 1; k++) {
+      const f = b.clientHeight / b.scrollHeight;
+      for (const e of p) { e.style.zoom = Math.max(0.55, (+e.style.zoom || 1) * f * 0.99).toFixed(3); e.dataset.pgz = 1; }
+    }
   }
 
   go(n) {
     this.page = Math.max(0, Math.min(this.pages.length - 1, n || 0));
     this.pages.forEach((p, k) => { for (const e of p) e.classList.toggle('pgoff', k !== this.page); });
     this._nav();
+    this._fit();
   }
   turn(d) {
     const was = this.page;

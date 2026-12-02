@@ -2,7 +2,8 @@
 import { WORKERS, MONEY, BOOSTS, PRODUCTS, REWARDS, EARN, price } from '../shop/catalog.js';
 import { bank, onBank, addGems, spendGems, owns, works, trialLeft, hire, pauseWorker, tryWorker, bought, grant, giftReady, giftNext, takeGift, seasonOn, seasonDays, seasonReady, takeSeason, adsLeft } from '../shop/bank.js';
 import { buy, restore, canPay, payMode, workerSku, productOf, setFakePay } from '../shop/pay.js';
-import { canReward, rewarded, betweenDays, setFakeAd } from '../shop/ads.js';
+import { canReward, rewarded, betweenDays, setFakeAd, adMode } from '../shop/ads.js';
+import { STORE } from '../edition.js';
 import { dayProfit, niceMoney } from '../workers.js';
 import { clamp, fmtMoney, fmtShort, pick } from '../util.js';
 import { sfx } from '../audio.js';
@@ -10,6 +11,11 @@ import { sfx } from '../audio.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const el = (cls, html = '', tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 const TABS = [['offres', '⭐', 'Offres'], ['ouvriers', '👷', 'Ouvriers'], ['monnaie', '💰', 'Monnaie'], ['gemmes', '💎', 'Gemmes'], ['gratuit', '🎁', 'Gratuit']];
+// version des magasins sans paiement branché : ni prix en euros, ni vidéos
+const euros = () => !STORE || canPay();
+const videos = () => !STORE || bank.noads || adMode() !== 'aucun';
+const tabs = () => TABS.filter(([k]) => euros() || (k !== 'offres' && k !== 'gemmes'));
+const gemTab = () => (euros() ? 'gemmes' : 'gratuit');
 const left = (ms) => { const m = Math.ceil(ms / 60e3); return m > 60 ? `${Math.floor(m / 60)} h ${m % 60}` : `${m} min`; };
 
 const METHODS = {
@@ -25,7 +31,7 @@ const METHODS = {
     };
     onBank(paint);
     paint();
-    chip.addEventListener('click', () => { sfx('click'); this.openShop('gemmes'); });
+    chip.addEventListener('click', () => { sfx('click'); this.openShop(gemTab()); });
     this.g.on('gems', (n, why) => {
       this.toast(`+${n} 💎 ${why}`, '', 'gold');
       sfx('gem');
@@ -50,10 +56,11 @@ const METHODS = {
   // ────────── boutique ──────────
   openShop(tab) {
     this._nav('shop', () => this.openShop());
-    this.stab = tab || this.stab || 'offres';
+    this.stab = tab || this.stab || tabs()[0][0];
+    if (!tabs().some(([k]) => k === this.stab)) this.stab = tabs()[0][0];
     this.sel = null;
     this._open(`<header><span class="ico">🛒</span><h2>Boutique</h2><b class="pill num" data-gem></b><b class="pill num" data-money></b><button class="close" aria-label="Fermer">✕</button></header>
-      <div class="tabs shoptabs">${TABS.map(([k, ic, t]) => `<button data-t="${k}"><i>${ic}</i>${t}<em></em></button>`).join('')}</div><div class="body shop"></div>`, 'shop');
+      <div class="tabs shoptabs">${tabs().map(([k, ic, t]) => `<button data-t="${k}"><i>${ic}</i>${t}<em></em></button>`).join('')}</div><div class="body shop"></div>`, 'shop');
     this.sheet.querySelectorAll('.shoptabs button').forEach((b) => b.addEventListener('click', () => { sfx('click'); this.stab = b.dataset.t; this._fillShop(); }));
     this._fillShop();
   },
@@ -100,7 +107,7 @@ const METHODS = {
 
   /** dépense de gemmes ; au-dessus de 100, on demande confirmation */
   _spend(n, go, what = '') {
-    if (bank.gems < n) { this.toast(`Il manque ${n - bank.gems} 💎`, '💎', 'bad'); this.stab = 'gemmes'; if (this.mode === 'shop') this._fillShop(); return; }
+    if (bank.gems < n) { this.toast(`Il manque ${n - bank.gems} 💎`, '💎', 'bad'); this.stab = gemTab(); if (this.mode === 'shop') this._fillShop(); return; }
     const doIt = () => { if (spendGems(n)) { go(); this.g.save(); } };
     if (n < 100) { doIt(); return; }
     this._modal(`<h2>💎 ${n}</h2><p class="sub">${esc(what || 'Confirmer cet achat ?')}</p><button class="big ok">Confirmer</button><button class="big alt ok2">Annuler</button>`);
@@ -173,7 +180,7 @@ const METHODS = {
     for (const id in WORKERS) {
       const w = WORKERS[id], mine = owns(id), tr = trialLeft(id), on = works(id), d = bank.done[id];
       const stat = d?.n ? `<span class="sstat num">${d.n} ${esc(w.unit)}${d.n > 1 ? (w.unit.includes(' ') ? '' : 's') : ''}${d.m >= 1 ? ` · +${fmtShort(d.m)}` : ''}</span>` : '';
-      const btns = mine || tr ? [{ t: on ? '🟢 Actif' : '⏸ En pause', cls: on ? 'on' : 'off2', go: () => { pauseWorker(id, on); } }] : [this._gemBtn(w.gem, () => { hire(id); this._hired(id); }), this._eurBtn(workerSku(id))];
+      const btns = mine || tr ? [{ t: on ? '🟢 Actif' : '⏸ En pause', cls: on ? 'on' : 'off2', go: () => { pauseWorker(id, on); } }] : [this._gemBtn(w.gem, () => { hire(id); this._hired(id); }), ...(euros() ? [this._eurBtn(workerSku(id))] : [])];
       if (!mine && tr) btns.push(this._gemBtn(w.gem, () => { hire(id); this._hired(id); }));
       body.append(this._scard({ icon: w.icon, name: `${w.name} · ${w.job}`, desc: w.desc, color: w.color, cls: 'worker row' + (mine ? ' mine' : ''), tag: mine ? 'Embauché' : tr ? `Essai ${left(tr)}` : '', extra: stat, btns }));
     }
@@ -205,6 +212,10 @@ const METHODS = {
 
   _shopGems(body) {
     for (const sku in PRODUCTS) if (PRODUCTS[sku].gems && PRODUCTS[sku].kind === 'c') { const p = PRODUCTS[sku]; body.append(this._scard({ ...p, icon: '💎'.repeat(Math.min(3, 1 + Math.floor(p.gems / 900))), cls: 'gempack' + (p.best ? ' best' : ''), extra: `<span class="sper num">${((p.eur / p.gems) * 100).toFixed(2).replace('.', ',')} € les 100</span>`, btns: [this._eurBtn(sku)] })); }
+    this._gemWays(body);
+  },
+
+  _gemWays(body) {
     body.insertAdjacentHTML('beforeend', `<div class="sec">En gagner en jouant</div><div class="box cells gemway"><div class="kv"><span>⬆️ Niveau de station</span><b class="num">+${EARN.level}</b></div><div class="kv"><span>🎯 Objectif</span><b class="num">+${EARN.objective}</b></div><div class="kv"><span>🥇 Médaille d’or</span><b class="num">+${EARN.gold}</b></div><div class="kv"><span>🔗 Combo complet</span><b class="num">+${EARN.combo}</b></div><div class="kv"><span>⭐ Étoile du monde</span><b class="num">+${EARN.star}</b></div><div class="kv"><span>🎁 Cadeau du jour</span><b class="num">+${EARN.daily[0]} à ${EARN.daily.at(-1)}</b></div></div>`);
   },
 
@@ -212,9 +223,10 @@ const METHODS = {
     const gift = giftReady(), n = giftNext();
     body.append(this._scard({ icon: '🎁', name: 'Cadeau du jour', desc: gift ? 'Reviens chaque jour : il grossit.' : 'Déjà pris. À demain !', cls: gift ? 'best' : '', tag: gift ? '' : 'Pris', btns: [gift ? { t: `+${n} 💎`, cls: 'free', go: () => { const k = takeGift(); if (k) { sfx('win'); this.banner(`+${k} GEMMES`, 'Cadeau du jour', '🎁', 'gold'); } } } : { t: '✔', off: true }] }));
     if (seasonOn()) body.append(this._scard({ icon: '🎿', name: 'Carte de saison', desc: `Encore ${seasonDays()} jours`, btns: [seasonReady() ? { t: `+${PRODUCTS.carte.daily} 💎`, cls: 'free', go: () => { const k = takeSeason(); if (k) { sfx('win'); this.banner(`+${k} GEMMES`, 'Carte de saison', '🎿', 'gold'); } } } : { t: '✔', off: true }] }));
+    if (!euros()) this._gemWays(body);
     for (const id in REWARDS) {
       const r = REWARDS[id];
-      if (r.hidden) continue;
+      if (r.hidden || !videos()) continue;
       const k = adsLeft(id), ok = canReward(id);
       body.append(this._scard({ ...r, tag: k ? `${k} aujourd’hui` : 'Demain', btns: [{ t: bank.noads ? 'Prendre' : '🎬 Regarder', cls: 'ad', off: !ok, go: () => (ok ? this._reward(id) : this.toast(k ? 'Les vidéos arrivent bientôt' : 'C’est fini pour aujourd’hui', '🎬')) }] }));
     }

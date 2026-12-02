@@ -1,0 +1,7 @@
+# envoyé aux serveurs de compilation d'Expo : tout le dossier sauf ceci
+# (eas.local.json doit partir : il dit à quel projet Expo appartient l'application)
+node_modules
+.expo
+dist
+*.log
+game.html

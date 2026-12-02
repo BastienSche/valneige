@@ -13,17 +13,31 @@
     "ios": {
       "supportsTablet": true,
       "requireFullScreen": true,
-      "bundleIdentifier": "fr.valneige.station"
+      "bundleIdentifier": "fr.valneige.station",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "fr"
+      },
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "fr.valneige.station",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#0f1c33"
-      }
+        "foregroundImage": "./assets/adaptive-fg.png",
+        "backgroundImage": "./assets/adaptive-bg.png"
+      },
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "plugins": [
       "expo-status-bar"
-    ]
+    ],
+    "description": "Construis et gère ta station de ski : pistes, remontées, village, et descends toi-même les pistes."
   }
 }

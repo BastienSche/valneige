@@ -23,7 +23,8 @@ try {
     logLevel: 'error',
     base: './',
     publicDir: false,
-    define: { 'import.meta.env.VITE_PUBLIC': JSON.stringify(args.includes('--public') ? '1' : '') }, // --public : version à partager
+    // --public : version à partager · --store : version des magasins (sans test ni paiement)
+    define: { 'import.meta.env.VITE_PUBLIC': JSON.stringify(args.includes('--public') || args.includes('--store') ? '1' : ''), 'import.meta.env.VITE_STORE': JSON.stringify(args.includes('--store') ? '1' : '') },
     plugins: [{ name: 'woff2', enforce: 'pre', transform: (c, id) => (id.endsWith('.css') ? c.replace(/,\s*url\([^)]*\.woff\)\s*format\(['"]woff['"]\)/g, '') : null) }],
     build: { outDir: out, emptyOutDir: true, target: 'es2020', assetsInlineLimit: 1e8, cssCodeSplit: false, modulePreload: false, chunkSizeWarningLimit: 9999, rollupOptions: { output: { inlineDynamicImports: true } } },
   });
